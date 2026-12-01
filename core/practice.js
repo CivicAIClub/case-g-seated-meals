@@ -2,8 +2,10 @@
  * Seated Meals: practice data.
  *
  * Makes an invented school with the same layout as the real files: Students in the exact shape of
- * Mr. Sheehan's export (same eleven headers, typo included), the faculty form's responses, a
- * Faculty list, absences, two past dinners (one already in history, one pasted into Past event).
+ * Mr. Sheehan's export (same eleven headers, typo included), the responses of the faculty form
+ * Mr. Gibbs sends (same questions and answer choices, and the same skips: someone bringing family
+ * is not asked about colleagues), a Faculty list, absences, two past dinners (one already in
+ * history, one pasted into Past event).
  * Everyone is made up ("Avery Testwood"), and emails end in @example.org. A fixed seed makes it
  * identical every time, so the tests can count on it. Nothing is tuned to force an outcome; the
  * planted cases are listed in planted.
@@ -12,11 +14,17 @@ var SMPractice = (function () {
   'use strict';
 
   var STUDENT_HEADERS = ['FirstName', 'Nickname', 'LastName', 'Email', 'YOG', 'SchoolYear', 'TeamSeason', 'TeanName', 'AdvisorGroup', 'Gender', 'BoardingDay'];
-  var FACULTY_HEADERS = ['Timestamp', 'Email Address', 'Your name', 'Will you attend this seated meal?',
-    'Will a spouse, partner or child join you? If so, who?', 'How many seats should we save for your guests?',
-    "Up to three colleagues you'd enjoy sitting with",
+  var FACULTY_HEADERS = ['Timestamp', 'Email Address', 'Faculty Last Name, First Initial',
+    'Do you participate in Seated Meals, such as Candlelight, Sundial, Millbrook Dinner, etc?',
+    'Are you participating in the Festival Chorus at Candlelight (and will eat dinner early for rehearsal).',
+    'How many family guests will join you?', 'OTHER Please describe your needs',
+    "Please list up to three colleagues you'd enjoy sitting with at a Seated Meal.",
     'Are you new to Pomfret this year, or would you be glad to sit with a colleague who is?'];
-  var NEW_ANSWER = "I'm new to Pomfret this year", MENTOR_ANSWER = "I'd be glad to sit with a new colleague", NEITHER = 'Neither';
+  // The form's answer choices, word for word.
+  var NO_GUESTS = 'No Guests', SPOUSE = 'My faculty spouse will join me', ONE_GUEST = '1 non-faculty family member', TWO_GUESTS = '2 non-faculty family member', OTHER = 'Other';
+  var NEW_ANSWER = 'I am new to Pomfret', MENTOR_ANSWER = 'Please pair me with a new member of the faculty', NEITHER = 'I prefer to sit with family or a veteran colleague';
+  // What people type in the colleagues question (it is required) when they have nobody in mind.
+  var NOBODY_TYPED = ['No preference', 'None', 'Anyone', 'N/A', 'no pref'];
 
   var FIRSTS = ['Avery', 'Blake', 'Casey', 'Dana', 'Emery', 'Finley', 'Gray', 'Harper', 'Indigo', 'Jules', 'Kai', 'Logan', 'Morgan', 'Noel', 'Oakley',
     'Parker', 'Quinn', 'Reese', 'Sage', 'Tatum', 'Umber', 'Vale', 'Wren', 'Xen', 'Yael', 'Zuri', 'Arden', 'Bellamy', 'Cove', 'Darby', 'Ellis',
@@ -129,33 +137,45 @@ var SMPractice = (function () {
     // Who answers what. Indexes after the couples are handed out in this order.
     var rest = shuffled(faculty.slice(6));
     var noAnswer = rest.slice(0, 6), sayNo = rest.slice(6, 14), guests = rest.slice(14, 18), newcomers = rest.slice(18, 22),
-      mentors = rest.slice(22, 28), triangle = rest.slice(28, 31), askers = rest.slice(31, 35), twice = rest[35];
+      mentors = rest.slice(22, 28), triangle = rest.slice(28, 31), askers = rest.slice(31, 35), twice = rest[35],
+      chorus = rest.slice(36, 45), other = rest[45], typo = rest[46], spouseAlone = rest[47];
     var answers = {};
-    faculty.forEach(function (p) { answers[p.email] = { attend: 'Yes', guests: '', seats: '', colleagues: '', newText: NEITHER }; });
-    sayNo.forEach(function (p) { answers[p.email] = { attend: 'No', guests: '', seats: '', colleagues: '', newText: '' }; });
-    couples.forEach(function (c, i) {
-      var a = faculty[c[0]], b = faculty[c[1]];
-      answers[a.email].guests = b.name + (i === 2 ? ' and Sprout ' + a.last : '');
-      answers[a.email].seats = i === 2 ? '2' : '1';
-      answers[b.email].guests = a.name;
-      answers[b.email].seats = '0';
+    faculty.forEach(function (p, i) {
+      answers[p.email] = { attend: 'YES', chorus: 'NO', guests: NO_GUESTS, other: '', colleagues: NOBODY_TYPED[i % NOBODY_TYPED.length], newText: NEITHER };
     });
-    var guestPlans = [['Robin Visitorly', '1'], ['Pat Guestwell & Lee Guestwell', '2'], ['Sam Plusone', '1'], ['Kim Guestfield, Ari Guestfield', '1']];
-    guests.forEach(function (p, i) { answers[p.email].guests = guestPlans[i][0]; answers[p.email].seats = guestPlans[i][1]; });
+    // The form skips the colleague and new-faculty questions for anyone bringing family.
+    function bringing(p, choice) { var a = answers[p.email]; a.guests = choice; a.colleagues = ''; a.newText = ''; }
+    var NOT_COMING = { attend: 'NO', chorus: '', guests: '', other: '', colleagues: '', newText: '' };
+    sayNo.forEach(function (p) { answers[p.email] = NOT_COMING; });
+    // Planted: three faculty couples. In the second, only one of the two says so.
+    couples.forEach(function (c, i) {
+      bringing(faculty[c[0]], SPOUSE);
+      if (i !== 1) bringing(faculty[c[1]], SPOUSE);
+    });
+    [ONE_GUEST, TWO_GUESTS, ONE_GUEST, TWO_GUESTS].forEach(function (choice, i) { bringing(guests[i], choice); });
     newcomers.forEach(function (p) { answers[p.email].newText = NEW_ANSWER; });
     mentors.forEach(function (p) { answers[p.email].newText = MENTOR_ANSWER; });
+    // Colleagues are named the way people type them: last names, full names, or a mix.
     triangle.forEach(function (p, i) {
-      answers[p.email].colleagues = [triangle[(i + 1) % 3].name, triangle[(i + 2) % 3].name].join(', ');
+      answers[p.email].colleagues = [triangle[(i + 1) % 3].last, triangle[(i + 2) % 3].last].join(', ');
     });
     answers[askers[0].email].colleagues = 'Morgan Notonlist';
     answers[askers[1].email].colleagues = askers[2].name;
-    answers[askers[3].email].colleagues = askers[1].name + ' and ' + mentors[0].name;
+    answers[askers[3].email].colleagues = askers[1].last + ' and ' + mentors[0].name;
+    chorus.forEach(function (p) { answers[p.email].chorus = 'YES'; });
+    // Planted: an "Other" answer, a spouse the form can't find, and an email typed with a typo.
+    answers[other.email].guests = OTHER;
+    answers[other.email].other = 'My partner and our three children';
+    bringing(spouseAlone, SPOUSE);
+    var typoEmail = typo.email.replace('@', 'x@');
     var formRows = [FACULTY_HEADERS], minute = 0;
     function stamp() { minute += 7 + int(50); var d = 2 + Math.floor(minute / 600), m = minute % 600; return '11/' + (d < 10 ? '0' : '') + d + '/2026 ' + (8 + Math.floor(m / 60)) + ':' + ((m % 60) < 10 ? '0' : '') + (m % 60) + ':00'; }
-    function formRow(p, a) { return [stamp(), p.email, p.name, a.attend, a.guests, a.seats, a.colleagues, a.newText]; }
+    // The form asks for "Last name, first initial".
+    function typedName(p) { return p.last + ', ' + p.first.charAt(0); }
+    function formRow(p, a) { return [stamp(), p === typo ? typoEmail : p.email, typedName(p), a.attend, a.chorus, a.guests, a.other, a.colleagues, a.newText]; }
     shuffled(faculty).forEach(function (p) {
       if (noAnswer.indexOf(p) >= 0) return;
-      if (p === twice) formRows.push(formRow(p, { attend: 'No', guests: '', seats: '', colleagues: '', newText: '' }));
+      if (p === twice) formRows.push(formRow(p, NOT_COMING));
       formRows.push(formRow(p, answers[p.email]));
     });
 
@@ -219,6 +239,8 @@ var SMPractice = (function () {
         facultySayNo: sayNo.map(function (p) { return p.email; }), facultyNoAnswer: noAnswer.map(function (p) { return p.email; }),
         couples: couples.map(function (c) { return [faculty[c[0]].email, faculty[c[1]].email]; }),
         guestHosts: guests.map(function (p) { return p.email; }), newFaculty: newcomers.map(function (p) { return p.email; }),
+        chorus: chorus.map(function (p) { return p.email; }), otherGuests: other.email, spouseNotFound: spouseAlone.email,
+        typoEmail: { typed: typoEmail, real: typo.email },
         mentors: mentors.map(function (p) { return p.email; }), triangle: triangle.map(function (p) { return p.email; }),
         unknownColleague: 'Morgan Notonlist', answeredTwice: twice.email,
         pastMisspelled: drift.misspelled.email, pastNobody: 'Quinn Nobodyhere',

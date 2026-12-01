@@ -6,6 +6,8 @@ const { loadCore } = require('./core.cjs');
 const core = loadCore();
 const { SMRead, SMPractice } = core;
 const STUDENT_HEADERS = ['FirstName', 'Nickname', 'LastName', 'Email', 'YOG', 'SchoolYear', 'TeamSeason', 'TeanName', 'AdvisorGroup', 'Gender', 'BoardingDay'];
+// The first draft of the faculty form. The tool still reads it; the form Mr. Gibbs sends is in
+// SMPractice.FACULTY_HEADERS (see formAnswer below).
 const FACULTY_HEADERS = ['Timestamp', 'Email Address', 'Your name', 'Will you attend this seated meal?', 'Will a spouse, partner or child join you? If so, who?',
   'How many seats should we save for your guests?', "Up to three colleagues you'd enjoy sitting with", 'Are you new to Pomfret this year, or would you be glad to sit with a colleague who is?'];
 
@@ -18,6 +20,13 @@ function student(first, last, o = {}) {
 function answer(name, o = {}) {
   const email = o.email || name.toLowerCase().replace(/\s+/g, '.') + '@example.org';
   return [o.time || '11/05/2026 9:00:00', email, name, o.attend || 'Yes', o.guests || '', o.seats === undefined ? '' : String(o.seats), o.colleagues || '', o.newText || 'Neither'];
+}
+// One answer to the form Mr. Gibbs sends, in its response sheet's layout. o can set email, attend
+// (YES or NO), chorus (YES or NO), guests (one of the form's choices), other, colleagues, newText, time.
+function formAnswer(name, o = {}) {
+  const email = o.email || name.toLowerCase().replace(/[^a-z]+/g, '.').replace(/^\.|\.$/g, '') + '@example.org';
+  return [o.time || '11/05/2026 9:00:00', email, name, o.attend || 'YES', o.chorus || 'NO', o.guests === undefined ? 'No Guests' : o.guests, o.other || '',
+    o.colleagues === undefined ? 'None' : o.colleagues, o.newText === undefined ? 'I prefer to sit with family or a veteran colleague' : o.newText];
 }
 function setEvent(rows, key, value) {
   const r = rows.find(x => String(x[0]).toLowerCase() === key.toLowerCase());
@@ -40,7 +49,7 @@ function workbook(o = {}) {
     if (change.rank !== undefined) r[0] = change.rank;
   }
   tabs['Students'] = [STUDENT_HEADERS.slice()].concat(o.students || []);
-  tabs['Faculty'] = o.faculty ? [FACULTY_HEADERS.slice()].concat(o.faculty) : null;
+  tabs['Faculty'] = o.faculty ? [(o.facultyHeaders || FACULTY_HEADERS).slice()].concat(o.faculty) : null;
   tabs['Faculty list'] = o.list ? [['Name', 'Email', 'AdvisorGroup']].concat(o.list) : null;
   tabs['Not attending'] = [['Email', 'Name', 'Why']].concat(o.notAttending || []);
   tabs['Locked seats'] = [['Email', 'Name', 'Table', 'Why']].concat(o.locks || []);
@@ -77,4 +86,4 @@ function tableOf(result) {
   return out;
 }
 
-module.exports = { core, STUDENT_HEADERS, FACULTY_HEADERS, student, answer, workbook, practiceTabs, setEvent, tableOf };
+module.exports = { core, STUDENT_HEADERS, FACULTY_HEADERS, FORM_HEADERS: [...SMPractice.FACULTY_HEADERS], student, answer, formAnswer, workbook, practiceTabs, setEvent, tableOf };

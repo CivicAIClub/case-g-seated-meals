@@ -52,7 +52,7 @@ test('households and guests sit together, and each new faculty member has a ment
   const { result } = base, at = tableOf(result);
   base.data.planted.couples.forEach(([a, b]) => assert.equal(at[a], at[b]));
   result.rows.filter(r => r.kind === 'Guest').forEach(g => assert.equal(g.table, at[g.host.id]));
-  assert.equal(result.rows.filter(r => r.kind === 'Guest').length, 1 + 2 + 1 + 2 + 1, 'every guest seat is held');
+  assert.equal(result.rows.filter(r => r.kind === 'Guest').length, 1 + 2 + 1 + 2, 'every guest seat is held');
   const mentors = new Set(base.data.planted.mentors.map(e => at[e]));
   base.data.planted.newFaculty.forEach(e => assert.ok(mentors.has(at[e]), 'mentor at the new colleague\'s table'));
 });

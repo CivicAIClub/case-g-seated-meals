@@ -99,15 +99,19 @@ var SMSeat = (function () {
         for (var k = m.guestNames.length; k < m.guestSeats; k++) u.guests.push({ name: 'Guest of ' + m.name, host: m, named: false });
       });
       u.seats = u.members.length + u.guests.length;
-      u.isNew = u.members.some(function (m) { return m.isNew; });
-      u.isMentor = !u.isNew && u.members.some(function (m) { return m.isMentor; });
+      // Bringing family (guests, or a faculty spouse in the same household). With "Faculty
+      // bringing family" set to Own table, they are the only faculty at their table, so they are
+      // not paired with a mentor, a new colleague or anyone who asked for them.
+      u.family = ctx.ev.familyOwnTable && (u.guests.length > 0 || u.members.length > 1);
+      u.isNew = !u.family && u.members.some(function (m) { return m.isNew; });
+      u.isMentor = !u.family && !u.isNew && u.members.some(function (m) { return m.isMentor; });
       u.name = names(u.members);
     });
     // Colleague requests link units both ways.
     ctx.adults.forEach(function (a) {
       a.colleagueIds.forEach(function (id) {
         var u = ctx.unitOf[a.id], v = ctx.unitOf[id];
-        if (!v || u === v) return;
+        if (!v || u === v || u.family || v.family) return;
         u.wants[v.id] = true; v.wants[u.id] = true;
         u.asked[v.id] = true; v.asked[u.id] = true;
       });
@@ -169,7 +173,7 @@ var SMSeat = (function () {
       for (var i = 0; i < list.length; i++) {
         for (var j = i + 1; j < list.length; j++) {
           var u = ctx.unitOf[list[i].id], v = ctx.unitOf[list[j].id];
-          if (u === v) continue;
+          if (u === v || u.family || v.family) continue;
           u.wants[v.id] = true; v.wants[u.id] = true;
           u.sameName[v.id] = true; v.sameName[u.id] = true;
         }
@@ -185,7 +189,7 @@ var SMSeat = (function () {
     var self = this;
     this.ctx = ctx; this.t = {}; this.at = {};
     ctx.tables.forEach(function (tb) {
-      self.t[tb.num] = { num: tb.num, seats: tb.seats, used: 0, adults: 0, students: 0, form: {}, last: {}, pairs: 0, waited: 0, female: 0, male: 0, B: 0, D: 0, same: 0, sameAdults: 0 };
+      self.t[tb.num] = { num: tb.num, seats: tb.seats, used: 0, adults: 0, students: 0, form: {}, last: {}, pairs: 0, waited: 0, female: 0, male: 0, B: 0, D: 0, same: 0, sameAdults: 0, units: 0, familyUnits: 0 };
     });
   }
   // Adds (sign 1) or removes (sign -1) one student or faculty member at a table.
@@ -215,13 +219,23 @@ var SMSeat = (function () {
     var self = this;
     u.members.forEach(function (m) { self.person(m, num, 1); });
     this.t[num].used += u.guests.length;
+    this.t[num].units++;
+    if (u.family) this.t[num].familyUnits++;
     u.table = num;
   };
   Board.prototype.removeUnit = function (u) {
     var self = this, num = u.table;
     u.members.forEach(function (m) { self.person(m, num, -1); });
     this.t[num].used -= u.guests.length;
+    this.t[num].units--;
+    if (u.family) this.t[num].familyUnits--;
     u.table = null;
+  };
+  // The tables in a list where seating this unit keeps the family rule: a unit bringing family
+  // needs a table with no faculty yet, and anyone else needs a table with no family unit.
+  Board.prototype.familyFree = function (u, list) {
+    var self = this;
+    return list.filter(function (tb) { var t = self.t[tb.num]; return u.family ? t.units === 0 : t.familyUnits === 0; });
   };
   Board.prototype.room = function (num) { var t = this.t[num]; return t.seats - t.used; };
 
@@ -283,8 +297,9 @@ var SMSeat = (function () {
   }
 
   // Spreads adult units so each table gets close to Adults per table, filling tables evenly:
-  // households first, then new faculty each with a mentor, then colleagues who asked for each
-  // other, then everyone else in shuffle order.
+  // faculty bringing family first (each at a table of their own), then other households, then new
+  // faculty each with a mentor, then colleagues who asked for each other, then everyone else in
+  // shuffle order.
   function seatAdults(ctx, board, units) {
     var T = ctx.tables.length, cap = Math.max(ctx.ev.adultsPerTable, Math.ceil(ctx.totalMembers / T));
     var remaining = sum(units.filter(function (u) { return u.table === null; }), function (u) { return u.members.length; });
@@ -294,6 +309,9 @@ var SMSeat = (function () {
     // empty table when the adults left are only just enough to give every table one.
     function candidates(u, extraSeats) {
       var list = ctx.tables.filter(function (tb) { return board.room(tb.num) >= u.seats + (extraSeats || 0); });
+      // The family rule comes first; it gives way only when no table is left that keeps it.
+      var own = board.familyFree(u, list);
+      if (own.length) list = own;
       var underCap = list.filter(function (tb) { return board.t[tb.num].adults + u.members.length <= cap; });
       if (underCap.length) list = underCap;
       var empty = emptyTables();
@@ -326,7 +344,11 @@ var SMSeat = (function () {
     function mentorAt(num) { return ctx.units.some(function (u) { return u.isMentor && u.table === num; }); }
     var pending = units.filter(function (u) { return u.table === null; }).sort(byKey);
 
-    pending.filter(function (u) { return u.members.length > 1; }).forEach(function (u) { seat(u, 'Household'); });
+    pending.filter(function (u) { return u.family; }).forEach(function (u) { seat(u, 'Bringing family, so the only faculty at this table'); });
+    // The faculty left share the tables with no family at them, so the cap is worked out again.
+    var familyTables = ctx.tables.filter(function (tb) { return board.t[tb.num].familyUnits > 0; }).length;
+    if (familyTables && familyTables < T) cap = Math.max(ctx.ev.adultsPerTable, Math.ceil(remaining / (T - familyTables)));
+    pending.filter(function (u) { return u.table === null && u.members.length > 1; }).forEach(function (u) { seat(u, 'Household'); });
     pending.filter(function (u) { return u.isNew; }).forEach(function (u) {
       if (u.table === null) {
         var withMentor = candidates(u).filter(function (tb) { return mentorAt(tb.num); });
@@ -345,7 +367,7 @@ var SMSeat = (function () {
     ctx.tables.forEach(function (tb) {
       if (board.t[tb.num].adults > 0) return;
       var donor = units.filter(function (u) {
-        return u.table !== null && !u.locked && !u.isNew && !u.isMentor && board.t[u.table].adults - u.members.length >= 1 && board.room(tb.num) >= u.seats;
+        return u.table !== null && !u.locked && !u.isNew && !u.isMentor && !u.family && board.t[u.table].adults - u.members.length >= 1 && board.room(tb.num) >= u.seats;
       }).sort(function (a, b) { return friendsAt(a, a.table) - friendsAt(b, b.table) || byKey(a, b); })[0];
       if (donor) { board.removeUnit(donor); board.addUnit(donor, tb.num); }
     });
@@ -429,11 +451,17 @@ var SMSeat = (function () {
       if (!g) { g = byLabel[SMRead.norm(s.group)] = { label: s.group, students: [], units: [], key: fnv(ctx.ev.seed + '|group|' + s.group) }; groups.push(g); }
       g.students.push(s);
     });
+    // Faculty bringing family are seated first, while there are still tables with no faculty at
+    // them. Their group (g.home) then sits at their table when it fits.
+    var early = units.filter(function (u) { return u.table === null && u.family; });
+    if (early.length) seatAdults(ctx, board, early);
     units.forEach(function (u) {
-      if (u.table !== null) return;
       for (var i = 0; i < u.members.length; i++) {
         var g = u.members[i].group && byLabel[SMRead.norm(u.members[i].group)];
-        if (g) { g.units.push(u); return; }
+        if (!g) continue;
+        if (u.table === null) g.units.push(u);
+        else if (u.family && !g.home) g.home = ctx.tableByNum[u.table];
+        return;
       }
     });
     groups.forEach(function (g) { g.size = g.students.length + sum(g.units, function (u) { return u.seats; }); });
@@ -451,7 +479,10 @@ var SMSeat = (function () {
 
     function placeIn(g, tables, why) {
       g.units.slice().sort(function (a, b) { return b.seats - a.seats || byKey(a, b); }).forEach(function (u) {
-        var tb = tables.filter(function (x) { return board.room(x.num) >= u.seats; }).sort(function (a, b) { return board.t[a.num].adults - board.t[b.num].adults || roomL(b) - roomL(a) || a.num - b.num; })[0];
+        // Only at a table that keeps the family rule; otherwise they are seated with the rest of
+        // the faculty afterwards.
+        var own = board.familyFree(u, tables.filter(function (x) { return board.room(x.num) >= u.seats; }));
+        var tb = own.sort(function (a, b) { return board.t[a.num].adults - board.t[b.num].adults || roomL(b) - roomL(a) || a.num - b.num; })[0];
         if (tb) { board.addUnit(u, tb.num); u.why = why; }
       });
       g.students.forEach(function (s) {
@@ -465,6 +496,7 @@ var SMSeat = (function () {
     groups.sort(function (a, b) { return b.size - a.size || a.key - b.key; }).forEach(function (g) {
       var why = label + ': ' + g.label;
       current = g;
+      if (g.home && (roomL(g.home) >= g.size || roomS(g.home) >= g.size)) { placeIn(g, [g.home], why); return; }
       // Whole at one table: first fit by room order, at the even fill level if possible, else up to Seats.
       var whole = ctx.tables.filter(function (tb) { return roomL(tb) >= g.size; })[0] || ctx.tables.filter(function (tb) { return roomS(tb) >= g.size; })[0];
       if (whole) { placeIn(g, [whole], why); return; }
@@ -560,7 +592,7 @@ var SMSeat = (function () {
 
   function whyFor(u, m) {
     if (u.locked) return u.why;
-    if (u.members.length > 1) return 'Household with ' + names(u.members.filter(function (x) { return x !== m; }));
+    if (u.members.length > 1) return 'Household with ' + names(u.members.filter(function (x) { return x !== m; })) + (u.family ? ', the only faculty at this table' : '');
     return u.why || 'Spread across tables';
   }
   // One row per person (and per guest seat), as SM Seating shows it.
@@ -660,6 +692,17 @@ var SMSeat = (function () {
         mine.forEach(function (r) { if (home !== null && r.table !== home) bad.household.push(where(r) + r.name + ' is at table ' + r.tableText + ', not with ' + m.name + ' at table ' + home + '.'); });
       });
     });
+    // Faculty bringing family are the only faculty at their table.
+    var familyIssues = [];
+    if (ctx.ev.familyOwnTable) {
+      ctx.tables.forEach(function (tb) {
+        var here = ctx.units.filter(function (u) { return u.members.some(function (m) { return seatsOf[m.id] && seatsOf[m.id][0].table === tb.num; }); });
+        var family = here.filter(function (u) { return u.family; });
+        if (!family.length || here.length < 2) return;
+        familyIssues.push('Table ' + tb.num + ': ' + family.map(function (u) { return u.name; }).join('; ') + ' (bringing family) with ' +
+          (here.length > family.length ? here.filter(function (u) { return !u.family; }).map(function (u) { return u.name; }).join(', ') : 'each other'));
+      });
+    }
     Object.keys(ctx.lockTargets || {}).forEach(function (id) {
       var p = ctx.studentById[id] || ctx.adultById[id], at = seatsOf[id] ? seatsOf[id][0].table : null;
       if (at !== ctx.lockTargets[id]) bad.locks.push(p.name + ' is locked to table ' + ctx.lockTargets[id] + ' but sits at ' + (at === null ? 'no table' : 'table ' + at) + '.');
@@ -673,6 +716,12 @@ var SMSeat = (function () {
     if (adultsComing >= ctx.tables.length) hard('Every table has at least one adult', bad.adult.map(function (t) { return t + ' has no faculty.'; }), 'Every table has faculty.');
     else row('Every table has at least one adult', bad.adult.length ? 'Warning' : 'Pass', bad.adult.length ? 'Only ' + adultsComing + ' faculty for ' + ctx.tables.length + ' tables. No faculty at: ' + bad.adult.join(', ') + '.' : 'Every table has faculty.');
     hard('Households and guests sit with their faculty member', bad.household, 'Every household and guest is at their faculty member\'s table.');
+    if (ctx.ev.familyOwnTable) {
+      var familyUnits = ctx.units.filter(function (u) { return u.family; }).length;
+      row('Faculty bringing family are the only faculty at their table', familyIssues.length ? 'Warning' : 'Pass', familyIssues.length
+        ? familyIssues.join('; ') + '.' + (familyUnits > ctx.tables.length ? ' There are ' + familyUnits + ' of them for ' + ctx.tables.length + ' tables.' : '') + ' To let them share on purpose, set "Faculty bringing family" in Event to Shared.'
+        : familyUnits ? plural(familyUnits, 'household') + ' bringing family, each the only faculty at their table.' : 'Nobody is bringing family.');
+    }
     hard('Locked seats are honored', bad.locks, Object.keys(ctx.lockTargets || {}).length ? 'Every locked seat is honored.' : 'No locked seats.');
     hard('Roles are Waiter or Assistant, for students only', bad.roles, 'Every role is a student\'s Waiter or Assistant.');
     bad.adult.forEach(function (t) { needs.push({ section: 'Tables without an adult', name: t, email: '', problem: 'No faculty at this table. Move a faculty member here in SM Seating, or add one to Locked seats and Sort again.' }); });

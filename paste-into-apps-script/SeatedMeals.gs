@@ -32,6 +32,8 @@ var SMRead = (function () {
     ['Form names', '', 'Blank names the forms from YOG and SchoolYear. Example: 2027=Senior, 2028=Junior'],
     ['Season', '', 'Blank uses the latest season in Students. Example: Winter 2026 - 2027'],
     ["Faculty who didn't answer", "Don't seat", "For people on Faculty list who didn't answer the form: Don't seat, or Seat."],
+    ['Festival Chorus', "Don't seat", "For faculty who answered Yes to the Festival Chorus question: Don't seat (they eat early at Candlelight), or Seat (any other dinner)."],
+    ['Faculty bringing family', 'Own table', 'Own table: a faculty member bringing family or a faculty spouse is the only faculty at their table. Shared: they can share a table with colleagues.'],
     ['Seed', '1', 'Change it, or use Sort again with a new shuffle, for a different arrangement under the same rules.']
   ];
 
@@ -53,10 +55,15 @@ var SMRead = (function () {
     ['Students', 'New student', 'New student', false],
     ['Faculty', 'Timestamp', 'Timestamp', false],
     ['Faculty', 'Email', 'Email Address|Email', true],
-    ['Faculty', 'Name', 'Your name', true],
-    ['Faculty', 'Attend', 'attend', true],
+    // The faculty form's questions. Each keyword lists the earlier draft form's wording first, then
+    // the wording of the form Mr. Gibbs sends ("Faculty Last Name, First Initial", "Do you
+    // participate in Seated Meals ...", "How many family guests will join you?").
+    ['Faculty', 'Name', 'Your name|Last Name', true],
+    ['Faculty', 'Attend', 'attend|participate in Seated Meals', true],
+    ['Faculty', 'Chorus', 'Festival Chorus|Chorus|Choir', false],
     ['Faculty', 'Guests', 'spouse, partner or child', false],
-    ['Faculty', 'Guest seats', 'seats should we save', false],
+    ['Faculty', 'Guest seats', 'seats should we save|family guests', false],
+    ['Faculty', 'Other needs', 'describe your needs', false],
     ['Faculty', 'Colleagues', 'enjoy sitting with', false],
     ['Faculty', 'New', 'new to Pomfret', false],
     ['Faculty list', 'Name', 'Name', true],
@@ -171,7 +178,9 @@ var SMRead = (function () {
   // Words people add to a "no" that don't change it ("None this time", "No, thank you").
   var NOBODY_EXTRAS = ['thanks', 'thank', 'you', 'this', 'time', 'at', 'for', 'now', 'guest', 'guests', 'sorry', 'coming', 'joining'];
   // More answers that mean no request at all (question 6).
-  var NO_PREFERENCE = ['no preference', 'no preferences', 'anyone', 'anybody', 'whoever', 'anywhere', 'doesnt matter', 'does not matter', 'no one in particular'];
+  var NO_PREFERENCE = ['no preference', 'no preferences', 'no pref', 'anyone', 'anybody', 'any', 'whoever', 'anywhere', 'doesnt matter', 'does not matter',
+    'no one in particular', 'none in particular', 'anyone is fine', 'anyone is great', 'anyone works', 'happy with anyone', 'happy to sit with anyone',
+    'open', 'open to anyone', 'flexible', 'surprise me', 'x', 'tbd'];
   // Words that say who someone is rather than their name ("my wife", "our two kids").
   var RELATION_WORDS = ['my', 'our', 'both', 'one', 'two', 'three', 'four', 'husband', 'wife', 'spouse', 'partner', 'son', 'sons',
     'daughter', 'daughters', 'child', 'children', 'kid', 'kids', 'boyfriend', 'girlfriend', 'fiance', 'fiancee'];
@@ -263,18 +272,25 @@ var SMRead = (function () {
   }
   // Matches a typed name to one person. People have shownFirst, legalFirst and last. The steps, in
   // order: shown first + last, legal first + last, the two in either order (last first), then last
-  // name + first initial. A step that finds exactly one person wins; a step that finds more than
-  // one stops with ambiguous (closest then lists up to three of them).
-  function matchName(typed, people) {
+  // name + first initial, then the same with the last name first ("Testwood, A", the way the
+  // faculty form asks for names). A step that finds exactly one person wins; a step that finds
+  // more than one stops with ambiguous (closest then lists up to three of them). With
+  // lastNameAlone, a last name typed on its own ("Testwood") is one more step at the end; it is
+  // only asked for where a colleague is being named, never for guests, whose first names can be
+  // somebody's last name.
+  function matchName(typed, people, lastNameAlone) {
     var w = nameWords(typed), joined = w.join(' ');
     if (!w.length) return { match: null, ambiguous: [], closest: [] };
     var tail = w.slice(1).join(' '), initial = w[0].charAt(0);
+    var head = w.slice(0, -1).join(' '), endInitial = w[w.length - 1].charAt(0);
     var steps = [
       function (k) { return k.shown === joined; },
       function (k) { return k.legal === joined; },
       function (k) { return w.length >= 2 && (k.lastShown === joined || k.lastLegal === joined); },
-      function (k) { return w.length === k.lastCount + 1 && tail === k.last && (k.shownInitial === initial || k.legalInitial === initial); }
+      function (k) { return w.length === k.lastCount + 1 && tail === k.last && (k.shownInitial === initial || k.legalInitial === initial); },
+      function (k) { return w.length === k.lastCount + 1 && head === k.last && (k.shownInitial === endInitial || k.legalInitial === endInitial); }
     ];
+    if (lastNameAlone) steps.push(function (k) { return k.last !== '' && joined === k.last; });
     for (var s = 0; s < steps.length; s++) {
       // A person matches a step when any name they go by does.
       var hits = people.filter(function (p) { return matchKeys(p).some(steps[s]); });
@@ -376,8 +392,18 @@ var SMRead = (function () {
     });
     return { headers: headers, idx: idx };
   }
-  // A column's keyword: the "Column: <tab> <name>" row in Event when there is one, else the default.
-  function keywordFor(c, ev) { return (CONFIGURABLE[c[0]] && ev && ev.columns[c[0] + ' ' + c[1]]) || c[2]; }
+  // A column's keyword: the "Column: <tab> <name>" row in Event when there is one, then the
+  // built-in keywords. The built-in ones stay as a fallback, so a spreadsheet set up before a form
+  // was reworded still finds the new headers without anyone editing its Event tab.
+  function keywordFor(c, ev) {
+    var typed = (CONFIGURABLE[c[0]] && ev && ev.columns[c[0] + ' ' + c[1]]) || '';
+    if (!typed) return c[2];
+    var alts = [], seen = {};
+    String(typed).split('|').concat(c[2].split('|')).forEach(function (a) {
+      if (norm(a) !== '' && !seen[norm(a)]) { seen[norm(a)] = true; alts.push(text(a)); }
+    });
+    return alts.join('|');
+  }
   function columnDef(tab, label) { return COLUMNS.filter(function (c) { return c[0] === tab && c[1] === label; })[0]; }
   // The first header that is exactly one of a keyword's alternatives, or -1.
   function exactColumn(headers, keyword) {
@@ -475,6 +501,10 @@ var SMRead = (function () {
     ev.season = textSetting('Season');
     var noAnswer = norm(textSetting("Faculty who didn't answer")).replace(/'/g, '');
     ev.facultyNoAnswer = noAnswer === 'seat' ? 'Seat' : noAnswer === 'dont seat' ? "Don't seat" : fallback("Faculty who didn't answer", '"' + noAnswer + '" is not Seat or Don\'t seat');
+    var chorus = norm(textSetting('Festival Chorus')).replace(/'/g, '');
+    ev.chorus = chorus === 'seat' ? 'Seat' : chorus === 'dont seat' ? "Don't seat" : fallback('Festival Chorus', '"' + chorus + '" is not Seat or Don\'t seat');
+    var family = norm(textSetting('Faculty bringing family'));
+    ev.familyOwnTable = family === 'shared' ? false : family === 'own table' ? true : norm(fallback('Faculty bringing family', '"' + family + '" is not Own table or Shared')) === 'own table';
     var seed = get('Seed'), n = wholeNumber(seed);
     ev.seed = isNaN(n) ? +fallback('Seed', seed === undefined ? 'no row' : '"' + text(seed) + '" is not a whole number') : n;
     COLUMNS.forEach(function (c) {
@@ -667,6 +697,20 @@ var SMRead = (function () {
 
   // ---------- Faculty ----------
 
+  // The guest-count answer as a number of seats. It is a number in the draft form, and one of
+  // these choices in the form Mr. Gibbs sends: "No Guests", "My faculty spouse will join me",
+  // "1 non-faculty family member", "2 non-faculty family member", "Other". seats is NaN when the
+  // answer is blank or can't be read.
+  function seatsAnswer(v) {
+    var t = text(v), n = norm(t), m = n.match(/^(\d+)(?:\s|$)/);
+    if (t === '') return { seats: NaN };
+    if (m) return { seats: parseInt(m[1], 10) };
+    if (/\bspouse\b/.test(n) && /\bfaculty\b/.test(n)) return { seats: 0, spouse: true };
+    if (/^other\b/.test(n)) return { seats: 0, other: true };
+    if (meansNobody(t)) return { seats: 0 };
+    return { seats: NaN, unreadable: true };
+  }
+
   // Faculty come from the form responses (Faculty) and the optional Faculty list, joined by email.
   // Returns every known adult with: attending, guests, household links, colleague requests, New or
   // Mentor, and their group from the Faculty list. Problems go to needs.
@@ -681,10 +725,26 @@ var SMRead = (function () {
     function person(email, name, row) {
       var id = email ? email.toLowerCase() : 'faculty-row:' + row;
       var p = { id: id, email: email, name: '', legalFirst: '', shownFirst: '', last: '', otherNames: [],
-        group: '', answered: false, onList: false, attending: false, guestNames: [], guestSeats: 0, householdIds: [], colleagueIds: [], isNew: false, isMentor: false, row: row };
+        group: '', answered: false, onList: false, attending: false, chorus: false, guestNames: [], guestSeats: 0, householdIds: [], colleagueIds: [], isNew: false, isMentor: false, row: row };
       setName(p, name);
       byId[id] = p; adults.push(p);
       return p;
+    }
+    // Records one form answer for a person. On the Faculty list, the list's name is shown, because
+    // names typed into the form can be lowercase, nicknames or "Last, First initial". The typed
+    // name still matches. The saved match keys are dropped so they include the typed name.
+    function useAnswer(p, a) {
+      if (a.name && (!p.onList || !p.name)) setName(p, a.name);
+      else if (a.name && nameKey(a.name) !== nameKey(p.name)) p.otherNames.push(splitFacultyName(a.name));
+      p.matchKeys = null;
+      p.answered = true;
+      p.answer = a;
+      p.chorus = yes(a.chorus);
+      // In the Festival Chorus: they eat early, so they have no seat unless Event says to seat them.
+      p.attending = !/^n/.test(norm(a.attend)) && !(p.chorus && ev.chorus !== 'Seat');
+      var n = norm(a.newText);
+      p.isNew = /^i(\W?m| am) new/.test(n);
+      p.isMentor = !p.isNew && (n.indexOf('glad') >= 0 || n.indexOf('pair me with a new') >= 0);
     }
     var hasList = !!(listValues && listValues.length > 1), answers = [];
     if (hasList) {
@@ -699,49 +759,68 @@ var SMRead = (function () {
     if (formValues && formValues.length > 1) {
       var fc = columnsOf('Faculty', formValues, ev), idx = fc.idx, latest = {};
       dataRows(formValues).forEach(function (r) {
-        var a = { row: r.row, email: cellText(r, idx.Email), name: cellText(r, idx.Name), attend: cellText(r, idx.Attend), guests: cellText(r, idx.Guests),
-          seats: cellText(r, idx['Guest seats']), colleagues: cellText(r, idx.Colleagues), newText: cellText(r, idx.New), time: idx.Timestamp >= 0 ? timeValue(r.cells[idx.Timestamp]) : NaN };
+        var a = { row: r.row, email: cellText(r, idx.Email), name: cellText(r, idx.Name), attend: cellText(r, idx.Attend), chorus: cellText(r, idx.Chorus),
+          guests: cellText(r, idx.Guests), seats: cellText(r, idx['Guest seats']), other: cellText(r, idx['Other needs']),
+          colleagues: cellText(r, idx.Colleagues), newText: cellText(r, idx.New), time: idx.Timestamp >= 0 ? timeValue(r.cells[idx.Timestamp]) : NaN };
         var key = a.email ? a.email.toLowerCase() : 'faculty-row:' + r.row, before = latest[key];
         if (before) {
           var later = !(a.time < before.time) ? a : before, earlier = later === a ? before : a;
-          needs.push({ section: 'Data problems', name: later.name, email: later.email, problem: 'Answered the faculty form twice (rows ' + earlier.row + ' and ' + later.row + '). Used the later answer, row ' + later.row + '.' });
+          needs.push({ section: 'Data problems', name: (byId[key] && byId[key].name) || later.name, email: later.email, problem: 'Answered the faculty form twice (rows ' + earlier.row + ' and ' + later.row + '). Used the later answer, row ' + later.row + '.' });
           latest[key] = later;
         } else latest[key] = a;
       });
       Object.keys(latest).forEach(function (k) { answers.push(latest[k]); });
       answers.sort(function (a, b) { return a.row - b.row; });
+      // First the answers whose email is known (or when there is no list to check against).
+      var strays = [];
       answers.forEach(function (a) {
         var p = byId[a.email ? a.email.toLowerCase() : 'faculty-row:' + a.row];
+        if (!p && hasList) { strays.push(a); return; }
+        useAnswer(p || person(a.email, a.name, a.row), a);
+      });
+      // Then the answers whose email is not on Faculty list. The form may have people type their
+      // email, so a typo is likely: the typed name is tried against the list (the form asks for
+      // "Last name, first initial"). One match means it is that person, and their list email is
+      // kept, so history still follows them.
+      var listed = adults.filter(function (x) { return x.onList; });
+      function typedEmail(a) { return a.email ? 'the email "' + a.email + '", which is not on Faculty list' : 'no email'; }
+      strays.forEach(function (a) {
+        var m = a.name ? matchName(a.name, listed) : { match: null, ambiguous: [] }, p = m.match;
         if (!p) {
           p = person(a.email, a.name, a.row);
-          if (hasList) need(p, 'Answered the faculty form but is not on Faculty list. Seated anyway.');
+          useAnswer(p, a);
+          need(p, m.ambiguous.length
+            ? 'Answered the faculty form with ' + (a.email ? 'an email that is not on Faculty list' : 'no email') + ', and the name matches more than one person there (' + m.ambiguous.map(function (x) { return x.name; }).join(', ') + '). Seated as typed. If they are one of these, fix the email in their Faculty row.'
+            : 'Answered the faculty form but is not on Faculty list. Seated anyway.');
+          return;
         }
-        // On the Faculty list, the list's name is shown, because names typed into the form can be
-        // lowercase, nicknames or "Last, First". The typed name still matches.
-        if (a.name && (!p.onList || !p.name)) setName(p, a.name);
-        else if (a.name && nameKey(a.name) !== nameKey(p.name)) p.otherNames.push(splitFacultyName(a.name));
-        p.answered = true;
-        p.answer = a;
-        p.attending = !/^n/.test(norm(a.attend));
-        var n = norm(a.newText);
-        p.isNew = /^i\W?m new/.test(n);
-        p.isMentor = !p.isNew && n.indexOf('glad') >= 0;
+        if (p.answered) {
+          var keep = !(a.time < p.answer.time) ? a : p.answer, drop = keep === a ? p.answer : a;
+          need(p, 'Answered the faculty form twice (rows ' + Math.min(a.row, p.answer.row) + ' and ' + Math.max(a.row, p.answer.row) + '), once with ' + typedEmail(a) + '. Used the later answer, row ' + keep.row + '.');
+          if (drop === a) return;
+        } else {
+          need(p, 'Faculty row ' + a.row + ' has ' + typedEmail(a) + '. Matched to ' + p.name + ' by name, so their list email is used.');
+        }
+        useAnswer(p, a);
       });
+      var singers = adults.filter(function (x) { return x.answered && x.chorus && !x.attending && !/^n/.test(norm(x.answer.attend)); }).length;
+      if (singers) ev.warnings.push('Faculty: ' + singers + ' in the Festival Chorus, so not seated. To seat them at another dinner, set "Festival Chorus" in Event to Seat.');
     }
 
-    // Names typed in the answers are matched to the faculty: by email, then by name words.
+    // Names typed in the answers are matched to the faculty: by email, then by name words. A
+    // colleague may be named by last name alone; a guest never is.
     function others(self) { return adults.filter(function (a) { return a !== self; }); }
-    function findAdult(typed, self) {
+    function findAdult(typed, self, lastNameAlone) {
       if (typed.indexOf('@') >= 0) {
         var hit = byId[norm(typed)];
         return { match: hit && hit !== self ? hit : null, ambiguous: [], closest: [] };
       }
-      return matchName(typed, others(self));
+      return matchName(typed, others(self), lastNameAlone);
     }
     // The name as typed, or else a faculty member's full name inside it ("John Smithson, also
     // faculty", "Jane Smithson from the science department").
-    function findColleague(typed, self) {
-      var m = findAdult(typed, self);
+    function findColleague(typed, self, lastNameAlone) {
+      var m = findAdult(typed, self, lastNameAlone);
       if (m.match || m.ambiguous.length) return m;
       var inside = namedInside(typed, others(self));
       if (inside.length === 1) return { match: inside[0], ambiguous: [], closest: [] };
@@ -757,11 +836,12 @@ var SMRead = (function () {
       if (nameWords(typed).length === 1 && self.last) return findAdult(typed + ' ' + self.last, self);
       return m;
     }
-    // Puts a faculty member named in question 4 in p's household. One who answered No is not
-    // seated. One on the Faculty list who didn't answer is coming with p, so is seated with them.
+    // Puts a faculty member p says is joining them in p's household. One who answered No, or who
+    // is in the Festival Chorus, is not seated. One on the Faculty list who didn't answer is
+    // coming with p, so is seated with them.
     function linkPartner(p, q) {
       if (q.answered && !q.attending) {
-        need(p, p.name + ' named ' + q.name + ' as joining, but ' + q.name + ' answered No, so ' + q.name + ' is not seated.');
+        need(p, p.name + ' named ' + q.name + ' as joining, but ' + q.name + (q.chorus && !/^n/.test(norm(q.answer.attend)) ? ' is in the Festival Chorus' : ' answered No') + ', so ' + q.name + ' is not seated.');
         return;
       }
       if (!q.answered && !q.joinedBy) {
@@ -770,6 +850,19 @@ var SMRead = (function () {
         need(q, 'Named by ' + p.name + ' as joining them, so seated together, but didn\'t answer the form.');
       }
       if (p.householdIds.indexOf(q.id) < 0) p.householdIds.push(q.id);
+    }
+    // "My faculty spouse will join me": the form doesn't ask who, so the spouse is the one other
+    // faculty member with the same last name. With none, or more than one, a person has to say.
+    function linkSpouse(p) {
+      var last = nameKey(p.last);
+      var same = last ? others(p).filter(function (q) { return nameKey(q.last) === last; }) : [];
+      var alsoSaid = same.filter(function (q) { return q.answered && seatsAnswer(q.answer.seats).spouse; });
+      if (same.length > 1 && alsoSaid.length === 1) same = alsoSaid;
+      if (same.length === 1) { linkPartner(p, same[0]); return; }
+      need(p, 'Said a faculty spouse is joining, but ' + (same.length
+        ? 'more than one other faculty member has the last name ' + p.last + ' (' + same.map(function (q) { return q.name; }).join(', ') + ')'
+        : 'nobody else on the faculty has the last name ' + (p.last || 'they typed')) +
+        ', so the form can\'t tell who. To seat them together, add both to Locked seats at the same table.');
     }
     // How many guest seats to hold, and the SM Needs you rows when questions 4 and 5 disagree.
     // Never fewer seats than the guests the answer names or mentions ("and my son"): an empty seat
@@ -796,6 +889,10 @@ var SMRead = (function () {
     }
 
     adults.forEach(function (p) {
+      // Someone singing who also asked for guest seats: their family has no host at a table.
+      if (p.answered && p.chorus && !p.attending && seatsAnswer(p.answer.seats).seats > 0) {
+        need(p, 'Is in the Festival Chorus, so not seated, but asked for ' + plural(seatsAnswer(p.answer.seats).seats, 'guest seat') + '. No seat is held for their family. Ask them what their family will do.');
+      }
       if (!p.answered || !p.attending) return;
       var a = p.answer, q4 = guestAnswer(a.guests), facultyNamed = 0;
       q4.names.forEach(function (typed) {
@@ -804,14 +901,15 @@ var SMRead = (function () {
         if (m.ambiguous.length) need(p, 'Guest "' + typed + '" matches more than one faculty member (' + m.ambiguous.map(function (x) { return x.name; }).join(', ') + '). Held a guest seat for them.');
         p.guestNames.push(typed);
       });
-      var asked = wholeNumber(a.seats);
-      if (a.seats !== '' && (isNaN(asked) || asked < 0)) {
-        need(p, 'Guest seats answer "' + a.seats + '" is not a number, so it was read as blank.');
-        asked = NaN;
+      var count = seatsAnswer(a.seats);
+      if (count.unreadable) need(p, 'Guest seats answer "' + a.seats + '" is not a number, so it was read as blank.');
+      if (count.spouse) linkSpouse(p);
+      if (count.other) {
+        need(p, 'Chose "Other" for guests' + (a.other ? ' and wrote: "' + a.other + '"' : '') + '. No guest seat was held. To hold seats, change the guest answer in their Faculty row to a number (for example 3) and Sort again.');
       }
-      p.guestSeats = guestSeatCount(p, q4, asked, facultyNamed);
+      p.guestSeats = guestSeatCount(p, q4, count.seats, facultyNamed);
       colleagueAnswer(a.colleagues).forEach(function (typed) {
-        var m = findColleague(typed, p);
+        var m = findColleague(typed, p, true);
         if (m.match) { if (p.colleagueIds.indexOf(m.match.id) < 0) p.colleagueIds.push(m.match.id); }
         else if (m.ambiguous.length) need(p, 'Colleague "' + typed + '" matches more than one faculty member: ' + m.ambiguous.map(function (x) { return x.name; }).join(', ') + '.');
         else {
@@ -1180,15 +1278,19 @@ var SMSeat = (function () {
         for (var k = m.guestNames.length; k < m.guestSeats; k++) u.guests.push({ name: 'Guest of ' + m.name, host: m, named: false });
       });
       u.seats = u.members.length + u.guests.length;
-      u.isNew = u.members.some(function (m) { return m.isNew; });
-      u.isMentor = !u.isNew && u.members.some(function (m) { return m.isMentor; });
+      // Bringing family (guests, or a faculty spouse in the same household). With "Faculty
+      // bringing family" set to Own table, they are the only faculty at their table, so they are
+      // not paired with a mentor, a new colleague or anyone who asked for them.
+      u.family = ctx.ev.familyOwnTable && (u.guests.length > 0 || u.members.length > 1);
+      u.isNew = !u.family && u.members.some(function (m) { return m.isNew; });
+      u.isMentor = !u.family && !u.isNew && u.members.some(function (m) { return m.isMentor; });
       u.name = names(u.members);
     });
     // Colleague requests link units both ways.
     ctx.adults.forEach(function (a) {
       a.colleagueIds.forEach(function (id) {
         var u = ctx.unitOf[a.id], v = ctx.unitOf[id];
-        if (!v || u === v) return;
+        if (!v || u === v || u.family || v.family) return;
         u.wants[v.id] = true; v.wants[u.id] = true;
         u.asked[v.id] = true; v.asked[u.id] = true;
       });
@@ -1250,7 +1352,7 @@ var SMSeat = (function () {
       for (var i = 0; i < list.length; i++) {
         for (var j = i + 1; j < list.length; j++) {
           var u = ctx.unitOf[list[i].id], v = ctx.unitOf[list[j].id];
-          if (u === v) continue;
+          if (u === v || u.family || v.family) continue;
           u.wants[v.id] = true; v.wants[u.id] = true;
           u.sameName[v.id] = true; v.sameName[u.id] = true;
         }
@@ -1266,7 +1368,7 @@ var SMSeat = (function () {
     var self = this;
     this.ctx = ctx; this.t = {}; this.at = {};
     ctx.tables.forEach(function (tb) {
-      self.t[tb.num] = { num: tb.num, seats: tb.seats, used: 0, adults: 0, students: 0, form: {}, last: {}, pairs: 0, waited: 0, female: 0, male: 0, B: 0, D: 0, same: 0, sameAdults: 0 };
+      self.t[tb.num] = { num: tb.num, seats: tb.seats, used: 0, adults: 0, students: 0, form: {}, last: {}, pairs: 0, waited: 0, female: 0, male: 0, B: 0, D: 0, same: 0, sameAdults: 0, units: 0, familyUnits: 0 };
     });
   }
   // Adds (sign 1) or removes (sign -1) one student or faculty member at a table.
@@ -1296,13 +1398,23 @@ var SMSeat = (function () {
     var self = this;
     u.members.forEach(function (m) { self.person(m, num, 1); });
     this.t[num].used += u.guests.length;
+    this.t[num].units++;
+    if (u.family) this.t[num].familyUnits++;
     u.table = num;
   };
   Board.prototype.removeUnit = function (u) {
     var self = this, num = u.table;
     u.members.forEach(function (m) { self.person(m, num, -1); });
     this.t[num].used -= u.guests.length;
+    this.t[num].units--;
+    if (u.family) this.t[num].familyUnits--;
     u.table = null;
+  };
+  // The tables in a list where seating this unit keeps the family rule: a unit bringing family
+  // needs a table with no faculty yet, and anyone else needs a table with no family unit.
+  Board.prototype.familyFree = function (u, list) {
+    var self = this;
+    return list.filter(function (tb) { var t = self.t[tb.num]; return u.family ? t.units === 0 : t.familyUnits === 0; });
   };
   Board.prototype.room = function (num) { var t = this.t[num]; return t.seats - t.used; };
 
@@ -1364,8 +1476,9 @@ var SMSeat = (function () {
   }
 
   // Spreads adult units so each table gets close to Adults per table, filling tables evenly:
-  // households first, then new faculty each with a mentor, then colleagues who asked for each
-  // other, then everyone else in shuffle order.
+  // faculty bringing family first (each at a table of their own), then other households, then new
+  // faculty each with a mentor, then colleagues who asked for each other, then everyone else in
+  // shuffle order.
   function seatAdults(ctx, board, units) {
     var T = ctx.tables.length, cap = Math.max(ctx.ev.adultsPerTable, Math.ceil(ctx.totalMembers / T));
     var remaining = sum(units.filter(function (u) { return u.table === null; }), function (u) { return u.members.length; });
@@ -1375,6 +1488,9 @@ var SMSeat = (function () {
     // empty table when the adults left are only just enough to give every table one.
     function candidates(u, extraSeats) {
       var list = ctx.tables.filter(function (tb) { return board.room(tb.num) >= u.seats + (extraSeats || 0); });
+      // The family rule comes first; it gives way only when no table is left that keeps it.
+      var own = board.familyFree(u, list);
+      if (own.length) list = own;
       var underCap = list.filter(function (tb) { return board.t[tb.num].adults + u.members.length <= cap; });
       if (underCap.length) list = underCap;
       var empty = emptyTables();
@@ -1407,7 +1523,11 @@ var SMSeat = (function () {
     function mentorAt(num) { return ctx.units.some(function (u) { return u.isMentor && u.table === num; }); }
     var pending = units.filter(function (u) { return u.table === null; }).sort(byKey);
 
-    pending.filter(function (u) { return u.members.length > 1; }).forEach(function (u) { seat(u, 'Household'); });
+    pending.filter(function (u) { return u.family; }).forEach(function (u) { seat(u, 'Bringing family, so the only faculty at this table'); });
+    // The faculty left share the tables with no family at them, so the cap is worked out again.
+    var familyTables = ctx.tables.filter(function (tb) { return board.t[tb.num].familyUnits > 0; }).length;
+    if (familyTables && familyTables < T) cap = Math.max(ctx.ev.adultsPerTable, Math.ceil(remaining / (T - familyTables)));
+    pending.filter(function (u) { return u.table === null && u.members.length > 1; }).forEach(function (u) { seat(u, 'Household'); });
     pending.filter(function (u) { return u.isNew; }).forEach(function (u) {
       if (u.table === null) {
         var withMentor = candidates(u).filter(function (tb) { return mentorAt(tb.num); });
@@ -1426,7 +1546,7 @@ var SMSeat = (function () {
     ctx.tables.forEach(function (tb) {
       if (board.t[tb.num].adults > 0) return;
       var donor = units.filter(function (u) {
-        return u.table !== null && !u.locked && !u.isNew && !u.isMentor && board.t[u.table].adults - u.members.length >= 1 && board.room(tb.num) >= u.seats;
+        return u.table !== null && !u.locked && !u.isNew && !u.isMentor && !u.family && board.t[u.table].adults - u.members.length >= 1 && board.room(tb.num) >= u.seats;
       }).sort(function (a, b) { return friendsAt(a, a.table) - friendsAt(b, b.table) || byKey(a, b); })[0];
       if (donor) { board.removeUnit(donor); board.addUnit(donor, tb.num); }
     });
@@ -1510,11 +1630,17 @@ var SMSeat = (function () {
       if (!g) { g = byLabel[SMRead.norm(s.group)] = { label: s.group, students: [], units: [], key: fnv(ctx.ev.seed + '|group|' + s.group) }; groups.push(g); }
       g.students.push(s);
     });
+    // Faculty bringing family are seated first, while there are still tables with no faculty at
+    // them. Their group (g.home) then sits at their table when it fits.
+    var early = units.filter(function (u) { return u.table === null && u.family; });
+    if (early.length) seatAdults(ctx, board, early);
     units.forEach(function (u) {
-      if (u.table !== null) return;
       for (var i = 0; i < u.members.length; i++) {
         var g = u.members[i].group && byLabel[SMRead.norm(u.members[i].group)];
-        if (g) { g.units.push(u); return; }
+        if (!g) continue;
+        if (u.table === null) g.units.push(u);
+        else if (u.family && !g.home) g.home = ctx.tableByNum[u.table];
+        return;
       }
     });
     groups.forEach(function (g) { g.size = g.students.length + sum(g.units, function (u) { return u.seats; }); });
@@ -1532,7 +1658,10 @@ var SMSeat = (function () {
 
     function placeIn(g, tables, why) {
       g.units.slice().sort(function (a, b) { return b.seats - a.seats || byKey(a, b); }).forEach(function (u) {
-        var tb = tables.filter(function (x) { return board.room(x.num) >= u.seats; }).sort(function (a, b) { return board.t[a.num].adults - board.t[b.num].adults || roomL(b) - roomL(a) || a.num - b.num; })[0];
+        // Only at a table that keeps the family rule; otherwise they are seated with the rest of
+        // the faculty afterwards.
+        var own = board.familyFree(u, tables.filter(function (x) { return board.room(x.num) >= u.seats; }));
+        var tb = own.sort(function (a, b) { return board.t[a.num].adults - board.t[b.num].adults || roomL(b) - roomL(a) || a.num - b.num; })[0];
         if (tb) { board.addUnit(u, tb.num); u.why = why; }
       });
       g.students.forEach(function (s) {
@@ -1546,6 +1675,7 @@ var SMSeat = (function () {
     groups.sort(function (a, b) { return b.size - a.size || a.key - b.key; }).forEach(function (g) {
       var why = label + ': ' + g.label;
       current = g;
+      if (g.home && (roomL(g.home) >= g.size || roomS(g.home) >= g.size)) { placeIn(g, [g.home], why); return; }
       // Whole at one table: first fit by room order, at the even fill level if possible, else up to Seats.
       var whole = ctx.tables.filter(function (tb) { return roomL(tb) >= g.size; })[0] || ctx.tables.filter(function (tb) { return roomS(tb) >= g.size; })[0];
       if (whole) { placeIn(g, [whole], why); return; }
@@ -1641,7 +1771,7 @@ var SMSeat = (function () {
 
   function whyFor(u, m) {
     if (u.locked) return u.why;
-    if (u.members.length > 1) return 'Household with ' + names(u.members.filter(function (x) { return x !== m; }));
+    if (u.members.length > 1) return 'Household with ' + names(u.members.filter(function (x) { return x !== m; })) + (u.family ? ', the only faculty at this table' : '');
     return u.why || 'Spread across tables';
   }
   // One row per person (and per guest seat), as SM Seating shows it.
@@ -1741,6 +1871,17 @@ var SMSeat = (function () {
         mine.forEach(function (r) { if (home !== null && r.table !== home) bad.household.push(where(r) + r.name + ' is at table ' + r.tableText + ', not with ' + m.name + ' at table ' + home + '.'); });
       });
     });
+    // Faculty bringing family are the only faculty at their table.
+    var familyIssues = [];
+    if (ctx.ev.familyOwnTable) {
+      ctx.tables.forEach(function (tb) {
+        var here = ctx.units.filter(function (u) { return u.members.some(function (m) { return seatsOf[m.id] && seatsOf[m.id][0].table === tb.num; }); });
+        var family = here.filter(function (u) { return u.family; });
+        if (!family.length || here.length < 2) return;
+        familyIssues.push('Table ' + tb.num + ': ' + family.map(function (u) { return u.name; }).join('; ') + ' (bringing family) with ' +
+          (here.length > family.length ? here.filter(function (u) { return !u.family; }).map(function (u) { return u.name; }).join(', ') : 'each other'));
+      });
+    }
     Object.keys(ctx.lockTargets || {}).forEach(function (id) {
       var p = ctx.studentById[id] || ctx.adultById[id], at = seatsOf[id] ? seatsOf[id][0].table : null;
       if (at !== ctx.lockTargets[id]) bad.locks.push(p.name + ' is locked to table ' + ctx.lockTargets[id] + ' but sits at ' + (at === null ? 'no table' : 'table ' + at) + '.');
@@ -1754,6 +1895,12 @@ var SMSeat = (function () {
     if (adultsComing >= ctx.tables.length) hard('Every table has at least one adult', bad.adult.map(function (t) { return t + ' has no faculty.'; }), 'Every table has faculty.');
     else row('Every table has at least one adult', bad.adult.length ? 'Warning' : 'Pass', bad.adult.length ? 'Only ' + adultsComing + ' faculty for ' + ctx.tables.length + ' tables. No faculty at: ' + bad.adult.join(', ') + '.' : 'Every table has faculty.');
     hard('Households and guests sit with their faculty member', bad.household, 'Every household and guest is at their faculty member\'s table.');
+    if (ctx.ev.familyOwnTable) {
+      var familyUnits = ctx.units.filter(function (u) { return u.family; }).length;
+      row('Faculty bringing family are the only faculty at their table', familyIssues.length ? 'Warning' : 'Pass', familyIssues.length
+        ? familyIssues.join('; ') + '.' + (familyUnits > ctx.tables.length ? ' There are ' + familyUnits + ' of them for ' + ctx.tables.length + ' tables.' : '') + ' To let them share on purpose, set "Faculty bringing family" in Event to Shared.'
+        : familyUnits ? plural(familyUnits, 'household') + ' bringing family, each the only faculty at their table.' : 'Nobody is bringing family.');
+    }
     hard('Locked seats are honored', bad.locks, Object.keys(ctx.lockTargets || {}).length ? 'Every locked seat is honored.' : 'No locked seats.');
     hard('Roles are Waiter or Assistant, for students only', bad.roles, 'Every role is a student\'s Waiter or Assistant.');
     bad.adult.forEach(function (t) { needs.push({ section: 'Tables without an adult', name: t, email: '', problem: 'No faculty at this table. Move a faculty member here in SM Seating, or add one to Locked seats and Sort again.' }); });
@@ -2071,8 +2218,10 @@ var SMOutput = (function () {
  * Seated Meals: practice data.
  *
  * Makes an invented school with the same layout as the real files: Students in the exact shape of
- * Mr. Sheehan's export (same eleven headers, typo included), the faculty form's responses, a
- * Faculty list, absences, two past dinners (one already in history, one pasted into Past event).
+ * Mr. Sheehan's export (same eleven headers, typo included), the responses of the faculty form
+ * Mr. Gibbs sends (same questions and answer choices, and the same skips: someone bringing family
+ * is not asked about colleagues), a Faculty list, absences, two past dinners (one already in
+ * history, one pasted into Past event).
  * Everyone is made up ("Avery Testwood"), and emails end in @example.org. A fixed seed makes it
  * identical every time, so the tests can count on it. Nothing is tuned to force an outcome; the
  * planted cases are listed in planted.
@@ -2081,11 +2230,17 @@ var SMPractice = (function () {
   'use strict';
 
   var STUDENT_HEADERS = ['FirstName', 'Nickname', 'LastName', 'Email', 'YOG', 'SchoolYear', 'TeamSeason', 'TeanName', 'AdvisorGroup', 'Gender', 'BoardingDay'];
-  var FACULTY_HEADERS = ['Timestamp', 'Email Address', 'Your name', 'Will you attend this seated meal?',
-    'Will a spouse, partner or child join you? If so, who?', 'How many seats should we save for your guests?',
-    "Up to three colleagues you'd enjoy sitting with",
+  var FACULTY_HEADERS = ['Timestamp', 'Email Address', 'Faculty Last Name, First Initial',
+    'Do you participate in Seated Meals, such as Candlelight, Sundial, Millbrook Dinner, etc?',
+    'Are you participating in the Festival Chorus at Candlelight (and will eat dinner early for rehearsal).',
+    'How many family guests will join you?', 'OTHER Please describe your needs',
+    "Please list up to three colleagues you'd enjoy sitting with at a Seated Meal.",
     'Are you new to Pomfret this year, or would you be glad to sit with a colleague who is?'];
-  var NEW_ANSWER = "I'm new to Pomfret this year", MENTOR_ANSWER = "I'd be glad to sit with a new colleague", NEITHER = 'Neither';
+  // The form's answer choices, word for word.
+  var NO_GUESTS = 'No Guests', SPOUSE = 'My faculty spouse will join me', ONE_GUEST = '1 non-faculty family member', TWO_GUESTS = '2 non-faculty family member', OTHER = 'Other';
+  var NEW_ANSWER = 'I am new to Pomfret', MENTOR_ANSWER = 'Please pair me with a new member of the faculty', NEITHER = 'I prefer to sit with family or a veteran colleague';
+  // What people type in the colleagues question (it is required) when they have nobody in mind.
+  var NOBODY_TYPED = ['No preference', 'None', 'Anyone', 'N/A', 'no pref'];
 
   var FIRSTS = ['Avery', 'Blake', 'Casey', 'Dana', 'Emery', 'Finley', 'Gray', 'Harper', 'Indigo', 'Jules', 'Kai', 'Logan', 'Morgan', 'Noel', 'Oakley',
     'Parker', 'Quinn', 'Reese', 'Sage', 'Tatum', 'Umber', 'Vale', 'Wren', 'Xen', 'Yael', 'Zuri', 'Arden', 'Bellamy', 'Cove', 'Darby', 'Ellis',
@@ -2198,33 +2353,45 @@ var SMPractice = (function () {
     // Who answers what. Indexes after the couples are handed out in this order.
     var rest = shuffled(faculty.slice(6));
     var noAnswer = rest.slice(0, 6), sayNo = rest.slice(6, 14), guests = rest.slice(14, 18), newcomers = rest.slice(18, 22),
-      mentors = rest.slice(22, 28), triangle = rest.slice(28, 31), askers = rest.slice(31, 35), twice = rest[35];
+      mentors = rest.slice(22, 28), triangle = rest.slice(28, 31), askers = rest.slice(31, 35), twice = rest[35],
+      chorus = rest.slice(36, 45), other = rest[45], typo = rest[46], spouseAlone = rest[47];
     var answers = {};
-    faculty.forEach(function (p) { answers[p.email] = { attend: 'Yes', guests: '', seats: '', colleagues: '', newText: NEITHER }; });
-    sayNo.forEach(function (p) { answers[p.email] = { attend: 'No', guests: '', seats: '', colleagues: '', newText: '' }; });
-    couples.forEach(function (c, i) {
-      var a = faculty[c[0]], b = faculty[c[1]];
-      answers[a.email].guests = b.name + (i === 2 ? ' and Sprout ' + a.last : '');
-      answers[a.email].seats = i === 2 ? '2' : '1';
-      answers[b.email].guests = a.name;
-      answers[b.email].seats = '0';
+    faculty.forEach(function (p, i) {
+      answers[p.email] = { attend: 'YES', chorus: 'NO', guests: NO_GUESTS, other: '', colleagues: NOBODY_TYPED[i % NOBODY_TYPED.length], newText: NEITHER };
     });
-    var guestPlans = [['Robin Visitorly', '1'], ['Pat Guestwell & Lee Guestwell', '2'], ['Sam Plusone', '1'], ['Kim Guestfield, Ari Guestfield', '1']];
-    guests.forEach(function (p, i) { answers[p.email].guests = guestPlans[i][0]; answers[p.email].seats = guestPlans[i][1]; });
+    // The form skips the colleague and new-faculty questions for anyone bringing family.
+    function bringing(p, choice) { var a = answers[p.email]; a.guests = choice; a.colleagues = ''; a.newText = ''; }
+    var NOT_COMING = { attend: 'NO', chorus: '', guests: '', other: '', colleagues: '', newText: '' };
+    sayNo.forEach(function (p) { answers[p.email] = NOT_COMING; });
+    // Planted: three faculty couples. In the second, only one of the two says so.
+    couples.forEach(function (c, i) {
+      bringing(faculty[c[0]], SPOUSE);
+      if (i !== 1) bringing(faculty[c[1]], SPOUSE);
+    });
+    [ONE_GUEST, TWO_GUESTS, ONE_GUEST, TWO_GUESTS].forEach(function (choice, i) { bringing(guests[i], choice); });
     newcomers.forEach(function (p) { answers[p.email].newText = NEW_ANSWER; });
     mentors.forEach(function (p) { answers[p.email].newText = MENTOR_ANSWER; });
+    // Colleagues are named the way people type them: last names, full names, or a mix.
     triangle.forEach(function (p, i) {
-      answers[p.email].colleagues = [triangle[(i + 1) % 3].name, triangle[(i + 2) % 3].name].join(', ');
+      answers[p.email].colleagues = [triangle[(i + 1) % 3].last, triangle[(i + 2) % 3].last].join(', ');
     });
     answers[askers[0].email].colleagues = 'Morgan Notonlist';
     answers[askers[1].email].colleagues = askers[2].name;
-    answers[askers[3].email].colleagues = askers[1].name + ' and ' + mentors[0].name;
+    answers[askers[3].email].colleagues = askers[1].last + ' and ' + mentors[0].name;
+    chorus.forEach(function (p) { answers[p.email].chorus = 'YES'; });
+    // Planted: an "Other" answer, a spouse the form can't find, and an email typed with a typo.
+    answers[other.email].guests = OTHER;
+    answers[other.email].other = 'My partner and our three children';
+    bringing(spouseAlone, SPOUSE);
+    var typoEmail = typo.email.replace('@', 'x@');
     var formRows = [FACULTY_HEADERS], minute = 0;
     function stamp() { minute += 7 + int(50); var d = 2 + Math.floor(minute / 600), m = minute % 600; return '11/' + (d < 10 ? '0' : '') + d + '/2026 ' + (8 + Math.floor(m / 60)) + ':' + ((m % 60) < 10 ? '0' : '') + (m % 60) + ':00'; }
-    function formRow(p, a) { return [stamp(), p.email, p.name, a.attend, a.guests, a.seats, a.colleagues, a.newText]; }
+    // The form asks for "Last name, first initial".
+    function typedName(p) { return p.last + ', ' + p.first.charAt(0); }
+    function formRow(p, a) { return [stamp(), p === typo ? typoEmail : p.email, typedName(p), a.attend, a.chorus, a.guests, a.other, a.colleagues, a.newText]; }
     shuffled(faculty).forEach(function (p) {
       if (noAnswer.indexOf(p) >= 0) return;
-      if (p === twice) formRows.push(formRow(p, { attend: 'No', guests: '', seats: '', colleagues: '', newText: '' }));
+      if (p === twice) formRows.push(formRow(p, NOT_COMING));
       formRows.push(formRow(p, answers[p.email]));
     });
 
@@ -2288,6 +2455,8 @@ var SMPractice = (function () {
         facultySayNo: sayNo.map(function (p) { return p.email; }), facultyNoAnswer: noAnswer.map(function (p) { return p.email; }),
         couples: couples.map(function (c) { return [faculty[c[0]].email, faculty[c[1]].email]; }),
         guestHosts: guests.map(function (p) { return p.email; }), newFaculty: newcomers.map(function (p) { return p.email; }),
+        chorus: chorus.map(function (p) { return p.email; }), otherGuests: other.email, spouseNotFound: spouseAlone.email,
+        typoEmail: { typed: typoEmail, real: typo.email },
         mentors: mentors.map(function (p) { return p.email; }), triangle: triangle.map(function (p) { return p.email; }),
         unknownColleague: 'Morgan Notonlist', answeredTwice: twice.email,
         pastMisspelled: drift.misspelled.email, pastNobody: 'Quinn Nobodyhere',

@@ -44,8 +44,10 @@ test('SM By table has a bold block per table with adults, guest lines, then stud
   assert.equal(starts.length, 46);
   assert.deepEqual(starts.map(([, n]) => n), t.bold.slice(1), 'each table number is bold');
   const host = model.adults.find(a => a.email === data.planted.guestHosts[1]);
-  const guestLines = rows.filter(r => /\(guest of /.test(r[0])).map(r => r[0]);
-  assert.ok(guestLines.includes('Pat Guestwell (guest of ' + host.name + ')'));
+  // The form asks how many family guests, not who, so each guest line is "Guest of <host>".
+  const guestLines = rows.filter(r => /^Guest of /.test(r[0])).map(r => r[0]);
+  assert.equal(guestLines.length, 6);
+  assert.equal(guestLines.filter(g => g === 'Guest of ' + host.name).length, 2);
   const block = rows.slice(starts[0][1], (starts[1][1]) - 2);
   const firstStudent = block.findIndex(r => r[1] !== '');
   assert.ok(firstStudent > 0, 'adults come first');
@@ -55,7 +57,7 @@ test('SM By table has a bold block per table with adults, guest lines, then stud
 
 test('SM Faculty lists guests, SM By form has a bold row per form, SM Seating starts with the note', () => {
   const host = model.adults.find(a => a.email === data.planted.guestHosts[1]);
-  assert.equal(out['SM Faculty'].rows.find(r => r[0] === host.name)[2], 'Pat Guestwell, Lee Guestwell');
+  assert.equal(out['SM Faculty'].rows.find(r => r[0] === host.name)[2], '2 more guest seats');
   const forms = out['SM By form'];
   assert.deepEqual([...forms.bold.slice(1).map(n => forms.rows[n - 1][0])], ['Senior', 'Junior', 'Sophomore', 'Freshman']);
   const seating = out['SM Seating'];

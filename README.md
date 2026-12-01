@@ -29,7 +29,7 @@ Google Sheets and Apps Script (plain JavaScript), pasted into the working spread
 
 Everything is under the **Seated Meals** menu in the spreadsheet. Each menu item first creates any missing setup tab (Event, Rules, Tables, Not attending, Locked seats, Seating history, Waiter history) with its defaults; it never overwrites one that exists. Every message says what happened and what to do next.
 
-**Sort.** Reads Students, Faculty, Faculty list, the setup tabs and the history tabs. If SM Seating exists it first asks whether to replace it (rows in Locked seats stay put), then asks who is running it and why, for SM Run log; Cancel changes nothing. Then: who's coming (the current season's students minus Not attending, and the faculty who answered Yes), locked seats, the faculty (households first, then new faculty each with a mentor, then colleagues who asked for each other, then everyone else, close to Adults per table at every table), the students (Mixed deals each form across the tables; Together keeps a group at the same tables), better seats (swaps that improve the rules by rank), and waiters. It writes SM Seating, the four shared tabs, SM Check and SM Needs you, and adds a row to SM Run log. Ties are broken by a fixed shuffle from the Seed, never by the alphabet.
+**Sort.** Reads Students, Faculty, Faculty list, the setup tabs and the history tabs. If SM Seating exists it first asks whether to replace it (rows in Locked seats stay put), then asks who is running it and why, for SM Run log; Cancel changes nothing. Then: who's coming (the current season's students minus Not attending, and the faculty who answered Yes and aren't in the Festival Chorus), locked seats, the faculty (anyone bringing family first, each the only faculty at their table, then new faculty each with a mentor, then colleagues who asked for each other, then everyone else, close to Adults per table at every table), the students (Mixed deals each form across the tables; Together keeps a group at the same tables), better seats (swaps that improve the rules by rank), and waiters. It writes SM Seating, the four shared tabs, SM Check and SM Needs you, and adds a row to SM Run log. Ties are broken by a fixed shuffle from the Seed, never by the alphabet.
 
 **Sort again with a new shuffle.** Adds 1 to the Seed in Event and runs Sort with the same two questions. This is how to get a different arrangement under the same rules.
 
@@ -39,11 +39,13 @@ Everything is under the **Seated Meals** menu in the spreadsheet. Each menu item
 
 **Add a past event to history.** So the tool knows who waited and who sat together before it existed. Paste one past seating list into a tab named Past event: one row per person, with a Name column (or first and last name columns, which it joins) and a Table column, and optionally Email and Role or Waiter. Roles W and Waiter count as the waiter; AW, A, Asst and Assistant as the assistant. A table and a role in one cell ("12 W") work too. It asks for the event's name and date, then matches each row to Students (then to the faculty) by email, or by name: shown first name and last name, legal first name and last name, the two in either order, then last name and first initial. Rows that match nobody or more than one person go to SM Needs you with the closest names. Rows that match nobody are expected for people who graduated or left; for anyone still at the school, type their email into the Past event row and run it again (it asks before replacing).
 
-**Make practice data.** Fills a blank spreadsheet with an invented school (about 350 made-up students in the real export's layout, the faculty form's answers, a Faculty list, absences, and a past dinner), so anyone can try the tool. It refuses to run if Students or Faculty has any data.
+**Make practice data.** Fills a blank spreadsheet with an invented school (about 350 made-up students in the real export's layout, answers to the faculty form in its real layout, a Faculty list, absences, and a past dinner), so anyone can try the tool. It refuses to run if Students or Faculty has any data.
 
 ### Hard limits (never broken, and not on the Rules tab)
 
 Everyone coming gets exactly one seat; no table holds more people than its Seats; every table in use gets at least one adult when there are enough; household members and guests sit at their faculty member's table; locked seats are honored.
+
+One more check is a warning, not a hard limit: a faculty member bringing family (guests, or a faculty spouse) is the only faculty at their table. Sort keeps it whenever there are enough tables. Locked seats and hand edits can override it, and SM Check says where. Set "Faculty bringing family" in Event to Shared to turn it off.
 
 ### Rules (the Rules tab: turn on or off, change values, reorder ranks; rank 1 matters most)
 
@@ -67,17 +69,26 @@ A rule that needs data that isn't there (no history yet, no Gender column) is sk
 
 ## The faculty form
 
-The Candlelight faculty Google Form (already built in the school account) collects verified school emails and allows one answer per person, editable after submitting. Its responses tab is copied in as the Faculty tab. The tool reads these questions, by a keyword in each header:
+Mr. Gibbs sends the faculty one Google Form, "Seated Meal - Faculty Preference Form". Its responses tab is the Faculty tab. The tool reads these questions, each found by a keyword in its header, so small rewordings don't break it:
 
-1. **Email Address** (added by the form).
-2. **Your name** (required).
-3. **Will you attend this seated meal?** Yes or No (required). Blank or Yes means coming. People who answer No skip the rest.
-4. **Will a spouse, partner or child join you? If so, who?** Names, split on commas, "and", "&" and line breaks. Answers that mean nobody ("No", "None", "N/A", "Just me") hold no seat, and "Yes" and words like "my wife" or "our kids" are dropped, so "Yes, my wife Sarah" is a guest named Sarah. A faculty member's name anywhere in the answer ("My husband John Smithson", or "my husband John" from Jane Smithson) makes the two a household (same table, no guest seat). A spouse on Faculty list who didn't fill in the form is seated with the person who named them; one who answered No is not seated. Other names are guests. Faculty who share a last name but didn't name each other are asked to sit together, like a colleague request.
-5. **How many seats should we save for your guests?** 0 to 4. Never fewer seats than the guests question 4 names or mentions ("My wife Sarah and my son" is two; "My husband, John" is one). Left blank, it holds a seat for each of them, and at least one when the answer says someone is coming; SM Needs you says when the two answers disagree.
-6. **Up to three colleagues you'd enjoy sitting with.** Names; "No preference", "Anyone" and the like ask for nobody, and unknown or unclear names go to SM Needs you. When someone is on Faculty list, the list's name is shown everywhere, and the name they typed into the form still matches.
-7. **Are you new to Pomfret this year, or would you be glad to sit with a colleague who is?** "I'm new to Pomfret this year" or "I'd be glad to sit with a new colleague" or "Neither". New faculty sit with a mentor.
+1. **Email Address** (added by the form). This is how an answer is joined to Faculty list and to history. If the form lets people type their email, typos happen: an answer whose email isn't on Faculty list is matched to the list by last name and first initial, the list's email is kept, and SM Needs you says so. If the name fits nobody, or more than one person, they are seated as typed and SM Needs you asks a person.
+2. **Faculty Last Name, First Initial.** Only used for matching and when there is no Faculty list. With a Faculty list, the list's full name is shown everywhere.
+3. **Do you participate in Seated Meals?** YES or NO. Blank or YES means coming. People who answer NO skip the rest.
+4. **Are you participating in the Festival Chorus at Candlelight?** YES means they eat early and get no seat. Event "Festival Chorus" is Don't seat for Candlelight; set it to Seat for any other dinner. The finish message says how many were left out.
+5. **How many family guests will join you?** One of five choices:
+   - **No Guests.** No seat held. They go on to questions 7 and 8.
+   - **My faculty spouse will join me.** No guest seat. The form doesn't ask who, so the spouse is the one other faculty member with the same last name, and the two are a household (same table). If nobody else has that last name, or more than one does, SM Needs you asks a person; adding both to Locked seats at the same table seats them together. A same-last-name colleague on Faculty list who didn't answer is seated with them, and SM Needs you says so in case the two are not related. One who answered NO, or who is in the Festival Chorus, is not seated.
+   - **1 non-faculty family member** or **2 non-faculty family member.** That many seats at their table. The form doesn't ask for names, so the lists show "Guest of <name>".
+   - **Other.** No seat is held, and SM Needs you shows what they wrote in question 6. To hold seats, type a number over the guest answer in their Faculty row (for example 3) and Sort again.
+6. **OTHER Please describe your needs.** Shown in SM Needs you, word for word.
+7. **Please list up to three colleagues you'd enjoy sitting with.** Full names, last names alone, or "Last, First" all match. The question is required, so "None", "N/A", "No preference", "Anyone" and the like ask for nobody. Unknown names, and a last name two faculty share, go to SM Needs you.
+8. **Are you new to Pomfret this year, or would you be glad to sit with a colleague who is?** "I am new to Pomfret" is seated with someone who answered "Please pair me with a new member of the faculty". "I prefer to sit with family or a veteran colleague" is neither.
 
-For each new event, make a copy of the form (File > Make a copy in Google Forms), so its answers start empty.
+The form skips questions 7 and 8 for anyone bringing family, because a person bringing family doesn't also share the table with a colleague. The tool follows the same rule: they are the only faculty at their table (see Hard limits above).
+
+The form is a list of preferences for the year, not a sign-up for one dinner. For each dinner, list anyone who can't come in **Not attending**.
+
+The first draft of the form (questions "Your name", "Will you attend this seated meal?", "Will a spouse, partner or child join you? If so, who?" and "How many seats should we save for your guests?") is still read the same way as before, so an older responses tab keeps working.
 
 ## Running it
 
@@ -95,9 +106,9 @@ For each new event, make a copy of the form (File > Make a copy in Google Forms)
 
 1. Make the working spreadsheet in the school account.
 2. Download Mr. Sheehan's student file as CSV (File > Download > CSV) and import it as a tab named **Students** (or copy the tab in). Never edit the original export.
-3. Link the faculty form to the working spreadsheet, so late answers show up on their own: in the form, Responses > Link to Sheets > Select existing spreadsheet, pick the working spreadsheet, then rename the new tab to **Faculty**. If that isn't possible, copy the responses tab in as **Faculty**. Add Mr. Gibbs's faculty list as **Faculty list** if there is one.
+3. Link the faculty form to the working spreadsheet, so late answers show up on their own: in the form, Responses > Link to Sheets > Select existing spreadsheet, pick the working spreadsheet, then rename the new tab to **Faculty**. If that isn't possible, copy the responses tab in as **Faculty**. Add Mr. Gibbs's faculty list as **Faculty list** (columns Name and Email, and AdvisorGroup if there is one). The form only asks for a last name and first initial, so the Faculty list is where the full names on the printed lists come from.
 4. Paste the script the same way as the practice run, reload, and run any menu item once to create the setup tabs.
-5. Set **Event** (name, date, sort, and Waiter forms and Assistant forms to the forms Mr. Gibbs picks for this dinner) and **Tables** (which tables are set for this dinner). List everyone who isn't on this dinner's list in **Not attending**.
+5. Set **Event** (name, date, sort, Waiter forms and Assistant forms to the forms Mr. Gibbs picks for this dinner, and Festival Chorus: Don't seat for Candlelight, Seat for any other dinner) and **Tables** (which tables are set for this dinner). List everyone who isn't on this dinner's list in **Not attending**.
 6. Add the last two dinners with **Add a past event to history**, one at a time. For each one, make a **Past event** tab from his file: one row per person, with a Name column (or first and last name columns), Table, and Role if the file has one. Put the faculty rows under the students. Rows for people who graduated or left won't match, and that's expected.
 7. **Sort.** The finish message names the season it used ("Students: used ..."); if the winter rosters are only partly in, set Season in Event to "Fall 2026 - 2027" and Sort again. Read **SM Check** and **SM Needs you**.
 8. Edit **SM Seating** by hand if needed, then **Check again**.
