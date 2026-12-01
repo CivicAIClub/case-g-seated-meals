@@ -2,7 +2,7 @@
 // The practice data: the same on every run, in the real export's layout, with every planted case.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { core, STUDENT_HEADERS, FACULTY_HEADERS, practiceTabs } = require('./helpers/fixtures.cjs');
+const { core, STUDENT_HEADERS, practiceTabs } = require('./helpers/fixtures.cjs');
 const { SMPractice, SMRead } = core;
 
 test('practice data is identical on two runs', () => {
@@ -12,7 +12,13 @@ test('practice data is identical on two runs', () => {
 test('Students uses the real export\'s headers, in order, typo included', () => {
   const s = SMPractice.make().tabs['Students'];
   assert.deepEqual([...s[0]], STUDENT_HEADERS);
-  assert.deepEqual([...SMPractice.make().tabs['Faculty'][0]], FACULTY_HEADERS);
+  // Faculty has the questions of the form Mr. Gibbs sends, in the order its response sheet has them.
+  assert.deepEqual([...SMPractice.make().tabs['Faculty'][0]], ['Timestamp', 'Email Address', 'Faculty Last Name, First Initial',
+    'Do you participate in Seated Meals, such as Candlelight, Sundial, Millbrook Dinner, etc?',
+    'Are you participating in the Festival Chorus at Candlelight (and will eat dinner early for rehearsal).',
+    'How many family guests will join you?', 'OTHER Please describe your needs',
+    "Please list up to three colleagues you'd enjoy sitting with at a Seated Meal.",
+    'Are you new to Pomfret this year, or would you be glad to sit with a colleague who is?']);
 });
 
 test('the practice school looks like the real one', () => {
@@ -57,8 +63,17 @@ test('every planted case is there', () => {
   assert.equal(p.couples.length, 3);
   p.couples.forEach(([a, b]) => assert.ok(model.adults.find(x => x.email === a).householdIds.includes(b)));
   assert.equal(p.guestHosts.length, 4);
-  assert.ok(p.guestHosts.every(e => model.adults.find(a => a.email === e).guestSeats >= 1));
-  assert.match(needs, /Named 2 guests but asked for 1 seat/);
+  assert.deepEqual([...p.guestHosts].map(e => model.adults.find(a => a.email === e).guestSeats), [1, 2, 1, 2]);
+  assert.equal(p.chorus.length, 9);
+  p.chorus.forEach(e => assert.equal(model.adults.find(a => a.email === e).attending, false, 'the Festival Chorus eats early'));
+  assert.ok(model.warnings.some(w => /^Faculty: 9 in the Festival Chorus, so not seated\./.test(w)));
+  assert.match(needs, /Chose "Other" for guests and wrote: "My partner and our three children"\. No guest seat was held\./);
+  assert.match(needs, /Said a faculty spouse is joining, but nobody else on the faculty has the last name/);
+  assert.ok(!model.adults.some(a => a.email === p.typoEmail.typed), 'the mistyped email adds nobody');
+  assert.equal(model.adults.find(a => a.email === p.typoEmail.real).answered, true);
+  assert.match(needs, /has the email "[^"]+", which is not on Faculty list\. Matched to .+ by name, so their list email is used\./);
+  assert.ok(answers.filter(r => r[5] !== 'No Guests' && r[5] !== 'Other').every(r => r[7] === '' && r[8] === ''), 'the form skips the colleague questions for anyone bringing family');
+  assert.ok(model.adults.every(a => !a.onList || !/,/.test(a.name)), 'names shown come from Faculty list, not "Last, F"');
   assert.equal(model.adults.filter(a => a.isNew).length, 4);
   assert.equal(model.adults.filter(a => a.isMentor).length, 6);
   p.triangle.forEach(e => assert.equal(model.adults.find(a => a.email === e).colleagueIds.length, 2));

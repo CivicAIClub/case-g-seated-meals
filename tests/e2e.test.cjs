@@ -31,7 +31,7 @@ test('practice data, a past event, Sort, Check again after a hand edit, Save, an
   const studentsBefore = JSON.stringify(b.sheet('Students').data), facultyBefore = JSON.stringify(b.sheet('Faculty').data);
   b.ui.answers.push({ text: 'Christoph, first practice run' });
   b.context.SM_sort();
-  assert.match(b.ui.lastMessage(), /^Seated 325 students and 78 faculty at 46 tables\. 0 rules not fully met\. Read SM Check, then SM Needs you\. When it looks right, share the four shared tabs\./);
+  assert.match(b.ui.lastMessage(), /^Seated 325 students and 69 faculty at 46 tables\. 0 rules not fully met\. Read SM Check, then SM Needs you\. When it looks right, share the four shared tabs\./);
   assert.equal(JSON.stringify(b.sheet('Students').data), studentsBefore, 'Sort never writes Students');
   assert.equal(JSON.stringify(b.sheet('Faculty').data), facultyBefore, 'or Faculty');
   assert.ok(b.sheet('SM Seating').isBold(2, 1) && b.sheet('SM Seating').getFrozenRows() === 2);
@@ -49,7 +49,7 @@ test('practice data, a past event, Sort, Check again after a hand edit, Save, an
   assert.ok(b.sheet('SM By table').rows().some(r => r[0] === rows[i][1]));
 
   b.context.SM_saveToHistory();
-  assert.match(b.ui.lastMessage(), /^Saved 403 seats and 92 waiters to history/);
+  assert.match(b.ui.lastMessage(), /^Saved 394 seats and 92 waiters to history/);
 
   const firstSort = shared(b);
   b.ui.answers.push('OK', { text: 'Trying another arrangement' });

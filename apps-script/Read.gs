@@ -28,6 +28,8 @@ var SMRead = (function () {
     ['Form names', '', 'Blank names the forms from YOG and SchoolYear. Example: 2027=Senior, 2028=Junior'],
     ['Season', '', 'Blank uses the latest season in Students. Example: Winter 2026 - 2027'],
     ["Faculty who didn't answer", "Don't seat", "For people on Faculty list who didn't answer the form: Don't seat, or Seat."],
+    ['Festival Chorus', "Don't seat", "For faculty who answered Yes to the Festival Chorus question: Don't seat (they eat early at Candlelight), or Seat (any other dinner)."],
+    ['Faculty bringing family', 'Own table', 'Own table: a faculty member bringing family or a faculty spouse is the only faculty at their table. Shared: they can share a table with colleagues.'],
     ['Seed', '1', 'Change it, or use Sort again with a new shuffle, for a different arrangement under the same rules.']
   ];
 
@@ -49,10 +51,15 @@ var SMRead = (function () {
     ['Students', 'New student', 'New student', false],
     ['Faculty', 'Timestamp', 'Timestamp', false],
     ['Faculty', 'Email', 'Email Address|Email', true],
-    ['Faculty', 'Name', 'Your name', true],
-    ['Faculty', 'Attend', 'attend', true],
+    // The faculty form's questions. Each keyword lists the earlier draft form's wording first, then
+    // the wording of the form Mr. Gibbs sends ("Faculty Last Name, First Initial", "Do you
+    // participate in Seated Meals ...", "How many family guests will join you?").
+    ['Faculty', 'Name', 'Your name|Last Name', true],
+    ['Faculty', 'Attend', 'attend|participate in Seated Meals', true],
+    ['Faculty', 'Chorus', 'Festival Chorus|Chorus|Choir', false],
     ['Faculty', 'Guests', 'spouse, partner or child', false],
-    ['Faculty', 'Guest seats', 'seats should we save', false],
+    ['Faculty', 'Guest seats', 'seats should we save|family guests', false],
+    ['Faculty', 'Other needs', 'describe your needs', false],
     ['Faculty', 'Colleagues', 'enjoy sitting with', false],
     ['Faculty', 'New', 'new to Pomfret', false],
     ['Faculty list', 'Name', 'Name', true],
@@ -167,7 +174,9 @@ var SMRead = (function () {
   // Words people add to a "no" that don't change it ("None this time", "No, thank you").
   var NOBODY_EXTRAS = ['thanks', 'thank', 'you', 'this', 'time', 'at', 'for', 'now', 'guest', 'guests', 'sorry', 'coming', 'joining'];
   // More answers that mean no request at all (question 6).
-  var NO_PREFERENCE = ['no preference', 'no preferences', 'anyone', 'anybody', 'whoever', 'anywhere', 'doesnt matter', 'does not matter', 'no one in particular'];
+  var NO_PREFERENCE = ['no preference', 'no preferences', 'no pref', 'anyone', 'anybody', 'any', 'whoever', 'anywhere', 'doesnt matter', 'does not matter',
+    'no one in particular', 'none in particular', 'anyone is fine', 'anyone is great', 'anyone works', 'happy with anyone', 'happy to sit with anyone',
+    'open', 'open to anyone', 'flexible', 'surprise me', 'x', 'tbd'];
   // Words that say who someone is rather than their name ("my wife", "our two kids").
   var RELATION_WORDS = ['my', 'our', 'both', 'one', 'two', 'three', 'four', 'husband', 'wife', 'spouse', 'partner', 'son', 'sons',
     'daughter', 'daughters', 'child', 'children', 'kid', 'kids', 'boyfriend', 'girlfriend', 'fiance', 'fiancee'];
@@ -259,18 +268,25 @@ var SMRead = (function () {
   }
   // Matches a typed name to one person. People have shownFirst, legalFirst and last. The steps, in
   // order: shown first + last, legal first + last, the two in either order (last first), then last
-  // name + first initial. A step that finds exactly one person wins; a step that finds more than
-  // one stops with ambiguous (closest then lists up to three of them).
-  function matchName(typed, people) {
+  // name + first initial, then the same with the last name first ("Testwood, A", the way the
+  // faculty form asks for names). A step that finds exactly one person wins; a step that finds
+  // more than one stops with ambiguous (closest then lists up to three of them). With
+  // lastNameAlone, a last name typed on its own ("Testwood") is one more step at the end; it is
+  // only asked for where a colleague is being named, never for guests, whose first names can be
+  // somebody's last name.
+  function matchName(typed, people, lastNameAlone) {
     var w = nameWords(typed), joined = w.join(' ');
     if (!w.length) return { match: null, ambiguous: [], closest: [] };
     var tail = w.slice(1).join(' '), initial = w[0].charAt(0);
+    var head = w.slice(0, -1).join(' '), endInitial = w[w.length - 1].charAt(0);
     var steps = [
       function (k) { return k.shown === joined; },
       function (k) { return k.legal === joined; },
       function (k) { return w.length >= 2 && (k.lastShown === joined || k.lastLegal === joined); },
-      function (k) { return w.length === k.lastCount + 1 && tail === k.last && (k.shownInitial === initial || k.legalInitial === initial); }
+      function (k) { return w.length === k.lastCount + 1 && tail === k.last && (k.shownInitial === initial || k.legalInitial === initial); },
+      function (k) { return w.length === k.lastCount + 1 && head === k.last && (k.shownInitial === endInitial || k.legalInitial === endInitial); }
     ];
+    if (lastNameAlone) steps.push(function (k) { return k.last !== '' && joined === k.last; });
     for (var s = 0; s < steps.length; s++) {
       // A person matches a step when any name they go by does.
       var hits = people.filter(function (p) { return matchKeys(p).some(steps[s]); });
@@ -372,8 +388,18 @@ var SMRead = (function () {
     });
     return { headers: headers, idx: idx };
   }
-  // A column's keyword: the "Column: <tab> <name>" row in Event when there is one, else the default.
-  function keywordFor(c, ev) { return (CONFIGURABLE[c[0]] && ev && ev.columns[c[0] + ' ' + c[1]]) || c[2]; }
+  // A column's keyword: the "Column: <tab> <name>" row in Event when there is one, then the
+  // built-in keywords. The built-in ones stay as a fallback, so a spreadsheet set up before a form
+  // was reworded still finds the new headers without anyone editing its Event tab.
+  function keywordFor(c, ev) {
+    var typed = (CONFIGURABLE[c[0]] && ev && ev.columns[c[0] + ' ' + c[1]]) || '';
+    if (!typed) return c[2];
+    var alts = [], seen = {};
+    String(typed).split('|').concat(c[2].split('|')).forEach(function (a) {
+      if (norm(a) !== '' && !seen[norm(a)]) { seen[norm(a)] = true; alts.push(text(a)); }
+    });
+    return alts.join('|');
+  }
   function columnDef(tab, label) { return COLUMNS.filter(function (c) { return c[0] === tab && c[1] === label; })[0]; }
   // The first header that is exactly one of a keyword's alternatives, or -1.
   function exactColumn(headers, keyword) {
@@ -471,6 +497,10 @@ var SMRead = (function () {
     ev.season = textSetting('Season');
     var noAnswer = norm(textSetting("Faculty who didn't answer")).replace(/'/g, '');
     ev.facultyNoAnswer = noAnswer === 'seat' ? 'Seat' : noAnswer === 'dont seat' ? "Don't seat" : fallback("Faculty who didn't answer", '"' + noAnswer + '" is not Seat or Don\'t seat');
+    var chorus = norm(textSetting('Festival Chorus')).replace(/'/g, '');
+    ev.chorus = chorus === 'seat' ? 'Seat' : chorus === 'dont seat' ? "Don't seat" : fallback('Festival Chorus', '"' + chorus + '" is not Seat or Don\'t seat');
+    var family = norm(textSetting('Faculty bringing family'));
+    ev.familyOwnTable = family === 'shared' ? false : family === 'own table' ? true : norm(fallback('Faculty bringing family', '"' + family + '" is not Own table or Shared')) === 'own table';
     var seed = get('Seed'), n = wholeNumber(seed);
     ev.seed = isNaN(n) ? +fallback('Seed', seed === undefined ? 'no row' : '"' + text(seed) + '" is not a whole number') : n;
     COLUMNS.forEach(function (c) {
@@ -663,6 +693,20 @@ var SMRead = (function () {
 
   // ---------- Faculty ----------
 
+  // The guest-count answer as a number of seats. It is a number in the draft form, and one of
+  // these choices in the form Mr. Gibbs sends: "No Guests", "My faculty spouse will join me",
+  // "1 non-faculty family member", "2 non-faculty family member", "Other". seats is NaN when the
+  // answer is blank or can't be read.
+  function seatsAnswer(v) {
+    var t = text(v), n = norm(t), m = n.match(/^(\d+)(?:\s|$)/);
+    if (t === '') return { seats: NaN };
+    if (m) return { seats: parseInt(m[1], 10) };
+    if (/\bspouse\b/.test(n) && /\bfaculty\b/.test(n)) return { seats: 0, spouse: true };
+    if (/^other\b/.test(n)) return { seats: 0, other: true };
+    if (meansNobody(t)) return { seats: 0 };
+    return { seats: NaN, unreadable: true };
+  }
+
   // Faculty come from the form responses (Faculty) and the optional Faculty list, joined by email.
   // Returns every known adult with: attending, guests, household links, colleague requests, New or
   // Mentor, and their group from the Faculty list. Problems go to needs.
@@ -677,10 +721,26 @@ var SMRead = (function () {
     function person(email, name, row) {
       var id = email ? email.toLowerCase() : 'faculty-row:' + row;
       var p = { id: id, email: email, name: '', legalFirst: '', shownFirst: '', last: '', otherNames: [],
-        group: '', answered: false, onList: false, attending: false, guestNames: [], guestSeats: 0, householdIds: [], colleagueIds: [], isNew: false, isMentor: false, row: row };
+        group: '', answered: false, onList: false, attending: false, chorus: false, guestNames: [], guestSeats: 0, householdIds: [], colleagueIds: [], isNew: false, isMentor: false, row: row };
       setName(p, name);
       byId[id] = p; adults.push(p);
       return p;
+    }
+    // Records one form answer for a person. On the Faculty list, the list's name is shown, because
+    // names typed into the form can be lowercase, nicknames or "Last, First initial". The typed
+    // name still matches. The saved match keys are dropped so they include the typed name.
+    function useAnswer(p, a) {
+      if (a.name && (!p.onList || !p.name)) setName(p, a.name);
+      else if (a.name && nameKey(a.name) !== nameKey(p.name)) p.otherNames.push(splitFacultyName(a.name));
+      p.matchKeys = null;
+      p.answered = true;
+      p.answer = a;
+      p.chorus = yes(a.chorus);
+      // In the Festival Chorus: they eat early, so they have no seat unless Event says to seat them.
+      p.attending = !/^n/.test(norm(a.attend)) && !(p.chorus && ev.chorus !== 'Seat');
+      var n = norm(a.newText);
+      p.isNew = /^i(\W?m| am) new/.test(n);
+      p.isMentor = !p.isNew && (n.indexOf('glad') >= 0 || n.indexOf('pair me with a new') >= 0);
     }
     var hasList = !!(listValues && listValues.length > 1), answers = [];
     if (hasList) {
@@ -695,49 +755,68 @@ var SMRead = (function () {
     if (formValues && formValues.length > 1) {
       var fc = columnsOf('Faculty', formValues, ev), idx = fc.idx, latest = {};
       dataRows(formValues).forEach(function (r) {
-        var a = { row: r.row, email: cellText(r, idx.Email), name: cellText(r, idx.Name), attend: cellText(r, idx.Attend), guests: cellText(r, idx.Guests),
-          seats: cellText(r, idx['Guest seats']), colleagues: cellText(r, idx.Colleagues), newText: cellText(r, idx.New), time: idx.Timestamp >= 0 ? timeValue(r.cells[idx.Timestamp]) : NaN };
+        var a = { row: r.row, email: cellText(r, idx.Email), name: cellText(r, idx.Name), attend: cellText(r, idx.Attend), chorus: cellText(r, idx.Chorus),
+          guests: cellText(r, idx.Guests), seats: cellText(r, idx['Guest seats']), other: cellText(r, idx['Other needs']),
+          colleagues: cellText(r, idx.Colleagues), newText: cellText(r, idx.New), time: idx.Timestamp >= 0 ? timeValue(r.cells[idx.Timestamp]) : NaN };
         var key = a.email ? a.email.toLowerCase() : 'faculty-row:' + r.row, before = latest[key];
         if (before) {
           var later = !(a.time < before.time) ? a : before, earlier = later === a ? before : a;
-          needs.push({ section: 'Data problems', name: later.name, email: later.email, problem: 'Answered the faculty form twice (rows ' + earlier.row + ' and ' + later.row + '). Used the later answer, row ' + later.row + '.' });
+          needs.push({ section: 'Data problems', name: (byId[key] && byId[key].name) || later.name, email: later.email, problem: 'Answered the faculty form twice (rows ' + earlier.row + ' and ' + later.row + '). Used the later answer, row ' + later.row + '.' });
           latest[key] = later;
         } else latest[key] = a;
       });
       Object.keys(latest).forEach(function (k) { answers.push(latest[k]); });
       answers.sort(function (a, b) { return a.row - b.row; });
+      // First the answers whose email is known (or when there is no list to check against).
+      var strays = [];
       answers.forEach(function (a) {
         var p = byId[a.email ? a.email.toLowerCase() : 'faculty-row:' + a.row];
+        if (!p && hasList) { strays.push(a); return; }
+        useAnswer(p || person(a.email, a.name, a.row), a);
+      });
+      // Then the answers whose email is not on Faculty list. The form may have people type their
+      // email, so a typo is likely: the typed name is tried against the list (the form asks for
+      // "Last name, first initial"). One match means it is that person, and their list email is
+      // kept, so history still follows them.
+      var listed = adults.filter(function (x) { return x.onList; });
+      function typedEmail(a) { return a.email ? 'the email "' + a.email + '", which is not on Faculty list' : 'no email'; }
+      strays.forEach(function (a) {
+        var m = a.name ? matchName(a.name, listed) : { match: null, ambiguous: [] }, p = m.match;
         if (!p) {
           p = person(a.email, a.name, a.row);
-          if (hasList) need(p, 'Answered the faculty form but is not on Faculty list. Seated anyway.');
+          useAnswer(p, a);
+          need(p, m.ambiguous.length
+            ? 'Answered the faculty form with ' + (a.email ? 'an email that is not on Faculty list' : 'no email') + ', and the name matches more than one person there (' + m.ambiguous.map(function (x) { return x.name; }).join(', ') + '). Seated as typed. If they are one of these, fix the email in their Faculty row.'
+            : 'Answered the faculty form but is not on Faculty list. Seated anyway.');
+          return;
         }
-        // On the Faculty list, the list's name is shown, because names typed into the form can be
-        // lowercase, nicknames or "Last, First". The typed name still matches.
-        if (a.name && (!p.onList || !p.name)) setName(p, a.name);
-        else if (a.name && nameKey(a.name) !== nameKey(p.name)) p.otherNames.push(splitFacultyName(a.name));
-        p.answered = true;
-        p.answer = a;
-        p.attending = !/^n/.test(norm(a.attend));
-        var n = norm(a.newText);
-        p.isNew = /^i\W?m new/.test(n);
-        p.isMentor = !p.isNew && n.indexOf('glad') >= 0;
+        if (p.answered) {
+          var keep = !(a.time < p.answer.time) ? a : p.answer, drop = keep === a ? p.answer : a;
+          need(p, 'Answered the faculty form twice (rows ' + Math.min(a.row, p.answer.row) + ' and ' + Math.max(a.row, p.answer.row) + '), once with ' + typedEmail(a) + '. Used the later answer, row ' + keep.row + '.');
+          if (drop === a) return;
+        } else {
+          need(p, 'Faculty row ' + a.row + ' has ' + typedEmail(a) + '. Matched to ' + p.name + ' by name, so their list email is used.');
+        }
+        useAnswer(p, a);
       });
+      var singers = adults.filter(function (x) { return x.answered && x.chorus && !x.attending && !/^n/.test(norm(x.answer.attend)); }).length;
+      if (singers) ev.warnings.push('Faculty: ' + singers + ' in the Festival Chorus, so not seated. To seat them at another dinner, set "Festival Chorus" in Event to Seat.');
     }
 
-    // Names typed in the answers are matched to the faculty: by email, then by name words.
+    // Names typed in the answers are matched to the faculty: by email, then by name words. A
+    // colleague may be named by last name alone; a guest never is.
     function others(self) { return adults.filter(function (a) { return a !== self; }); }
-    function findAdult(typed, self) {
+    function findAdult(typed, self, lastNameAlone) {
       if (typed.indexOf('@') >= 0) {
         var hit = byId[norm(typed)];
         return { match: hit && hit !== self ? hit : null, ambiguous: [], closest: [] };
       }
-      return matchName(typed, others(self));
+      return matchName(typed, others(self), lastNameAlone);
     }
     // The name as typed, or else a faculty member's full name inside it ("John Smithson, also
     // faculty", "Jane Smithson from the science department").
-    function findColleague(typed, self) {
-      var m = findAdult(typed, self);
+    function findColleague(typed, self, lastNameAlone) {
+      var m = findAdult(typed, self, lastNameAlone);
       if (m.match || m.ambiguous.length) return m;
       var inside = namedInside(typed, others(self));
       if (inside.length === 1) return { match: inside[0], ambiguous: [], closest: [] };
@@ -753,11 +832,12 @@ var SMRead = (function () {
       if (nameWords(typed).length === 1 && self.last) return findAdult(typed + ' ' + self.last, self);
       return m;
     }
-    // Puts a faculty member named in question 4 in p's household. One who answered No is not
-    // seated. One on the Faculty list who didn't answer is coming with p, so is seated with them.
+    // Puts a faculty member p says is joining them in p's household. One who answered No, or who
+    // is in the Festival Chorus, is not seated. One on the Faculty list who didn't answer is
+    // coming with p, so is seated with them.
     function linkPartner(p, q) {
       if (q.answered && !q.attending) {
-        need(p, p.name + ' named ' + q.name + ' as joining, but ' + q.name + ' answered No, so ' + q.name + ' is not seated.');
+        need(p, p.name + ' named ' + q.name + ' as joining, but ' + q.name + (q.chorus && !/^n/.test(norm(q.answer.attend)) ? ' is in the Festival Chorus' : ' answered No') + ', so ' + q.name + ' is not seated.');
         return;
       }
       if (!q.answered && !q.joinedBy) {
@@ -766,6 +846,19 @@ var SMRead = (function () {
         need(q, 'Named by ' + p.name + ' as joining them, so seated together, but didn\'t answer the form.');
       }
       if (p.householdIds.indexOf(q.id) < 0) p.householdIds.push(q.id);
+    }
+    // "My faculty spouse will join me": the form doesn't ask who, so the spouse is the one other
+    // faculty member with the same last name. With none, or more than one, a person has to say.
+    function linkSpouse(p) {
+      var last = nameKey(p.last);
+      var same = last ? others(p).filter(function (q) { return nameKey(q.last) === last; }) : [];
+      var alsoSaid = same.filter(function (q) { return q.answered && seatsAnswer(q.answer.seats).spouse; });
+      if (same.length > 1 && alsoSaid.length === 1) same = alsoSaid;
+      if (same.length === 1) { linkPartner(p, same[0]); return; }
+      need(p, 'Said a faculty spouse is joining, but ' + (same.length
+        ? 'more than one other faculty member has the last name ' + p.last + ' (' + same.map(function (q) { return q.name; }).join(', ') + ')'
+        : 'nobody else on the faculty has the last name ' + (p.last || 'they typed')) +
+        ', so the form can\'t tell who. To seat them together, add both to Locked seats at the same table.');
     }
     // How many guest seats to hold, and the SM Needs you rows when questions 4 and 5 disagree.
     // Never fewer seats than the guests the answer names or mentions ("and my son"): an empty seat
@@ -792,6 +885,10 @@ var SMRead = (function () {
     }
 
     adults.forEach(function (p) {
+      // Someone singing who also asked for guest seats: their family has no host at a table.
+      if (p.answered && p.chorus && !p.attending && seatsAnswer(p.answer.seats).seats > 0) {
+        need(p, 'Is in the Festival Chorus, so not seated, but asked for ' + plural(seatsAnswer(p.answer.seats).seats, 'guest seat') + '. No seat is held for their family. Ask them what their family will do.');
+      }
       if (!p.answered || !p.attending) return;
       var a = p.answer, q4 = guestAnswer(a.guests), facultyNamed = 0;
       q4.names.forEach(function (typed) {
@@ -800,14 +897,15 @@ var SMRead = (function () {
         if (m.ambiguous.length) need(p, 'Guest "' + typed + '" matches more than one faculty member (' + m.ambiguous.map(function (x) { return x.name; }).join(', ') + '). Held a guest seat for them.');
         p.guestNames.push(typed);
       });
-      var asked = wholeNumber(a.seats);
-      if (a.seats !== '' && (isNaN(asked) || asked < 0)) {
-        need(p, 'Guest seats answer "' + a.seats + '" is not a number, so it was read as blank.');
-        asked = NaN;
+      var count = seatsAnswer(a.seats);
+      if (count.unreadable) need(p, 'Guest seats answer "' + a.seats + '" is not a number, so it was read as blank.');
+      if (count.spouse) linkSpouse(p);
+      if (count.other) {
+        need(p, 'Chose "Other" for guests' + (a.other ? ' and wrote: "' + a.other + '"' : '') + '. No guest seat was held. To hold seats, change the guest answer in their Faculty row to a number (for example 3) and Sort again.');
       }
-      p.guestSeats = guestSeatCount(p, q4, asked, facultyNamed);
+      p.guestSeats = guestSeatCount(p, q4, count.seats, facultyNamed);
       colleagueAnswer(a.colleagues).forEach(function (typed) {
-        var m = findColleague(typed, p);
+        var m = findColleague(typed, p, true);
         if (m.match) { if (p.colleagueIds.indexOf(m.match.id) < 0) p.colleagueIds.push(m.match.id); }
         else if (m.ambiguous.length) need(p, 'Colleague "' + typed + '" matches more than one faculty member: ' + m.ambiguous.map(function (x) { return x.name; }).join(', ') + '.');
         else {
