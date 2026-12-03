@@ -13,8 +13,16 @@ const read = rel => fs.readFileSync(path.join(root, rel), 'utf8');
 const CORE = fs.readdirSync(path.join(root, 'core')).filter(f => f.endsWith('.js')).map(f => 'core/' + f);
 const GS = fs.readdirSync(path.join(root, 'apps-script')).filter(f => f.endsWith('.gs')).map(f => 'apps-script/' + f);
 const PASTE = 'paste-into-apps-script/SeatedMeals.gs';
-const WRITE_HELPERS = ['writeTab_', 'createTabOnce_', 'appendRows_', 'rewriteHistory_', 'setEventValue_', 'writePracticeTabs_', 'makeRoom_'];
+const WRITE_HELPERS = ['writeTab_', 'createTabOnce_', 'appendRows_', 'rewriteHistory_', 'setEventValue_', 'setSettings_', 'writePracticeTabs_', 'makeRoom_'];
 const MAIN_START = 'Seated Meals: the Google Sheets side.';
+const { DASHBOARD_START } = require('../scripts/build-apps-script.cjs');
+// The paste file ends with the dashboard page as text. That part runs in the browser, not in Apps
+// Script, so it has its own rules (tests/dashboard.test.cjs) and is left out of the scans here.
+function scriptPart(paste) {
+  const at = paste.indexOf(DASHBOARD_START);
+  assert.ok(at > 0, 'the paste file ends with the dashboard page');
+  return paste.slice(0, paste.lastIndexOf('\n', at));
+}
 
 // Blanks out comments but keeps strings, regex literals and line numbers, so findings name the
 // right line.
@@ -69,14 +77,15 @@ const WRITES = /\.(setValues?|appendRow|clear|clearContents|clearFormats|deleteR
 
 test('the Apps Script code uses no network, mail, Drive, Docs, Forms, globals or newer JavaScript', () => {
   const all = [];
-  for (const rel of CORE.concat(GS, [PASTE])) all.push(...findings(rel, read(rel), BANNED));
+  for (const rel of CORE.concat(GS)) all.push(...findings(rel, read(rel), BANNED));
+  all.push(...findings(PASTE, scriptPart(read(PASTE)), BANNED));
   assert.deepEqual(all, []);
 });
 
 test('only Main.gs touches SpreadsheetApp or the clock', () => {
   const all = [];
   for (const rel of CORE.concat(GS.filter(f => !f.endsWith('Main.gs')))) all.push(...findings(rel, read(rel), [[/\bSpreadsheetApp\b/, 'SpreadsheetApp'], [/\bnew Date\(\s*\)/, 'the clock'], [/\b(Session|Utilities|LockService)\./, 'an Apps Script service']]));
-  const paste = read(PASTE), start = paste.indexOf(MAIN_START);
+  const paste = scriptPart(read(PASTE)), start = paste.indexOf(MAIN_START);
   assert.ok(start > 0, 'the paste file contains Main.gs');
   all.push(...findings(PASTE + ' (before Main.gs)', paste.slice(0, start), [[/\bSpreadsheetApp\b/, 'SpreadsheetApp']]));
   assert.deepEqual(all, []);
@@ -85,7 +94,7 @@ test('only Main.gs touches SpreadsheetApp or the clock', () => {
 test('every write is inside a write helper', () => {
   const all = [];
   for (const rel of CORE.concat(GS.filter(f => !f.endsWith('Main.gs')))) all.push(...findings(rel, read(rel), [[WRITES, 'a write method']]));
-  const paste = read(PASTE);
+  const paste = scriptPart(read(PASTE));
   all.push(...findings(PASTE + ' (before Main.gs)', paste.slice(0, paste.indexOf(MAIN_START)), [[WRITES, 'a write method']]));
   for (const [rel, text] of [['apps-script/Main.gs', read('apps-script/Main.gs')], [PASTE + ' (Main.gs part)', paste.slice(paste.indexOf(MAIN_START))]]) {
     let current = '';
