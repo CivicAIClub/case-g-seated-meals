@@ -42,6 +42,8 @@ The page is drawn from the Event, Rules and Tables tabs and saves into them, so 
 
 In a spreadsheet whose script was approved before the dashboard existed, Google asks for permission once more the first time it runs, because the script now shows a page inside the spreadsheet. The page loads nothing from the internet and talks only to this spreadsheet's own script.
 
+**If the dashboard opens with "a server error occurred while reading from storage. Error code PERMISSION_DENIED":** the browser is signed in to more than one Google account, and the school account isn't the first one. This is a long-standing Google limit on pages shown by a spreadsheet's script, and nothing in the script can change it. Open the spreadsheet in a browser window signed in to the school account only (a separate Chrome profile, or an incognito window). The menu items and the tabs are not affected, so Sort, Check again and typing into Event and Rules work either way.
+
 ### The menu
 
 Everything is under the **Seated Meals** menu in the spreadsheet. Each menu item first creates any missing setup tab (Event, Rules, Tables, Not attending, Locked seats, Seating history, Waiter history) with its defaults; it never overwrites one that exists. Every message says what happened and what to do next.
