@@ -2,9 +2,9 @@
 /*
  * Seated Meals: the Google Sheets side.
  *
- * The menu, what each menu item does, reading the tabs and every write. This is the only file
- * that touches SpreadsheetApp. The seating itself is in the core files (SMRead, SMHistory, SMSeat,
- * SMOutput, SMPractice), which never call Sheets.
+ * The menu, what each menu item does, the dashboard's side of the script, reading the tabs and
+ * every write. This is the only file that touches SpreadsheetApp. The seating itself is in the
+ * core files (SMRead, SMHistory, SMSeat, SMOutput, SMPractice, SMPanel), which never call Sheets.
  *
  * Every write goes through the helpers near the bottom, and each one throws on a tab it isn't for,
  * so the program can never write to the tabs people fill in (Students, Faculty, Faculty list,
@@ -15,12 +15,17 @@ var SM_SETUP_TABS = ['Event', 'Rules', 'Tables', 'Not attending', 'Locked seats'
 var SM_HISTORY_TABS = ['Seating history', 'Waiter history'];
 var SM_APPEND_TABS = ['Seating history', 'Waiter history', 'SM Run log'];
 var SM_PRACTICE_TABS = ['Students', 'Faculty', 'Faculty list', 'Not attending', 'Past event'];
+var SM_SETTINGS_TABS = ['Event', 'Rules', 'Tables'];
+// Tabs the dashboard reads on top of SM_READ_TABS, to show the last result.
+var SM_RESULT_TABS = ['SM Check', 'SM Needs you', 'SM Run log'];
 var SM_READ_TABS = ['Event', 'Rules', 'Tables', 'Students', 'Faculty', 'Faculty list', 'Not attending', 'Locked seats', 'Seating history', 'Waiter history', 'SM Seating', 'Past event'];
 
 // ---------- Menu ----------
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Seated Meals')
+    .addItem('Open dashboard', 'SM_openDashboard')
+    .addSeparator()
     .addItem('Sort', 'SM_sort')
     .addItem('Sort again with a new shuffle', 'SM_sortAgain')
     .addItem('Check again', 'SM_checkAgain')
@@ -52,10 +57,11 @@ function smRun_(action) {
 
 // ---------- Reading ----------
 
-// Every tab the program reads, each with one getValues. A missing tab is null.
-function smReadTabs_() {
+// Every tab the program reads, each with one getValues. A missing tab is null. The dashboard also
+// reads the result tabs (more), to show the last Sort.
+function smReadTabs_(more) {
   var ss = SpreadsheetApp.getActiveSpreadsheet(), tabs = {};
-  SM_READ_TABS.forEach(function (name) {
+  SM_READ_TABS.concat(more || []).forEach(function (name) {
     var s = ss.getSheetByName(name);
     tabs[name] = s && s.getLastRow() > 0 ? s.getDataRange().getValues() : null;
   });
@@ -95,6 +101,11 @@ function smSort_(newShuffle) {
   var who = smPrompt_(label, 'Who is running this, and why? (goes in SM Run log)');
   if (who === null) return label + ' cancelled. Nothing changed.';
   if (who === '') return label + ' needs an answer to "Who is running this, and why?" for SM Run log. Nothing changed; run it again and type a short answer.';
+  return smSortNow_(who, newShuffle);
+}
+// The sort itself, once someone has said who is running it: reads the tabs, seats everyone,
+// rewrites the SM tabs and adds a line to SM Run log. The menu and the dashboard both end here.
+function smSortNow_(who, newShuffle) {
   var tabs = smReadTabs_(), model = SMRead.readWorkbook(tabs);
   if (newShuffle) {
     model.event.seed = model.event.seed + 1;
@@ -114,6 +125,76 @@ function smCheckAgain_() {
   var result = SMSeat.checkAgain(model, seating), out = SMOutput.allTabs(model, result, false);
   SMOutput.TAB_ORDER.forEach(function (name) { if (out[name]) writeTab_(name, out[name]); });
   return SMOutput.checkMessage(result);
+}
+
+// ---------- Dashboard ----------
+
+// Opens the dashboard: one page for this dinner's choices and the last result. It stays open
+// beside the spreadsheet, and it reads and saves the same Event, Rules and Tables tabs.
+function SM_openDashboard() {
+  smRun_(function () {
+    smEnsureSetup_();
+    SpreadsheetApp.getUi().showModelessDialog(smDashboardPage_(), 'Seated Meals');
+  });
+}
+// The page comes from the paste file (SM_DASHBOARD_HTML, put there by npm run bundle). A project
+// that has the files one by one has it as an HTML file named Dashboard instead.
+function smDashboardPage_() {
+  var page = typeof SM_DASHBOARD_HTML === 'string' ? HtmlService.createHtmlOutput(SM_DASHBOARD_HTML) : HtmlService.createHtmlOutputFromFile('Dashboard');
+  return page.setWidth(1040).setHeight(620);
+}
+
+// The functions below are what the page calls. Each takes and returns text (JSON), and each
+// answers { state } on success, { problems: [...] } when what the page sent can't be saved, or
+// { stopped: '...' } when the spreadsheet has a problem a person has to fix first.
+function SM_dashLoad() { return smDash_(function () { return {}; }); }
+function SM_dashSave(json) {
+  return smDash_(function () {
+    var saved = smDashSave_(JSON.parse(json).settings);
+    return saved.problems.length ? { problems: saved.problems } : { message: saved.count ? 'Saved.' : 'Nothing to save.' };
+  });
+}
+function SM_dashSort(json) {
+  return smDash_(function () {
+    var input = JSON.parse(json), who = String(input.who || '').trim();
+    if (who === '') return { problems: ['Type your name and why first. It goes in SM Run log.'] };
+    if (SpreadsheetApp.getActiveSpreadsheet().getSheetByName('SM Seating') && !input.replace) return { confirm: true };
+    var saved = smDashSave_(input.settings);
+    if (saved.problems.length) return { problems: saved.problems };
+    return { message: smSortNow_(who, !!input.newShuffle) };
+  });
+}
+function SM_dashCheck(json) {
+  return smDash_(function () {
+    var saved = smDashSave_(JSON.parse(json).settings);
+    if (saved.problems.length) return { problems: saved.problems };
+    return { message: smCheckAgain_() };
+  });
+}
+// Shows one of the spreadsheet's own tabs behind the dashboard.
+function SM_dashShowTab(json) {
+  var name = String(JSON.parse(json).name || ''), ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (SM_READ_TABS.concat(SMOutput.TAB_ORDER, SM_RESULT_TABS).indexOf(name) < 0) return JSON.stringify({ stopped: 'The dashboard can\'t open "' + name + '".' });
+  var s = ss.getSheetByName(name);
+  if (!s) return JSON.stringify({ stopped: 'There is no ' + name + ' tab yet.' });
+  ss.setActiveSheet(s);
+  return JSON.stringify({});
+}
+// Runs one dashboard action and adds what the spreadsheet says now. A problem a person can fix
+// comes back as { stopped }, with the settings still shown, never as a bare error.
+function smDash_(action) {
+  var out;
+  smEnsureSetup_();
+  try { out = action(); } catch (e) { out = { stopped: (e && e.message ? e.message : String(e)) }; }
+  out.state = SMPanel.state(smReadTabs_(SM_RESULT_TABS));
+  return JSON.stringify(out);
+}
+// Saves what the page shows into Event, Rules and Tables. Returns { problems, count }.
+function smDashSave_(settings) {
+  var e = SMPanel.edits(smReadTabs_(), settings);
+  if (e.problems.length) return { problems: e.problems, count: 0 };
+  SM_SETTINGS_TABS.forEach(function (name) { setSettings_(name, e.tabs[name]); });
+  return { problems: [], count: SMPanel.editCount(e) };
 }
 
 // ---------- History ----------
@@ -259,6 +340,19 @@ function setEventValue_(key, value) {
   }
   makeRoom_(s, values.length + 1, 3);
   s.getRange(values.length + 1, 1, 1, 3).setValues([[key, SMOutput.safeCell(value), '']]);
+}
+
+// Changes single cells, and adds rows at the bottom, in Event, Rules or Tables. Only the dashboard
+// uses it, to save what a person picked there. Cells it isn't told about are left alone.
+function setSettings_(name, edit) {
+  if (SM_SETTINGS_TABS.indexOf(name) < 0) throw new Error('setSettings_ only writes Event, Rules and Tables, not "' + name + '".');
+  var s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  if (!s) throw new Error('There is no ' + name + ' tab.');
+  edit.cells.forEach(function (c) { s.getRange(c.row, c.col).setValue(SMOutput.safeCell(c.value)); });
+  if (!edit.append.length) return;
+  var grid = SMOutput.grid(edit.append), start = s.getLastRow() + 1;
+  makeRoom_(s, start + grid.length - 1, grid[0].length);
+  s.getRange(start, 1, grid.length, grid[0].length).setValues(grid);
 }
 
 // Make practice data's own writer. Refuses unless Students and Faculty are empty, so it can never

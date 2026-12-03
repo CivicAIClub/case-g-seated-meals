@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const CORE_FILES = ['read.js', 'history.js', 'seat.js', 'output.js', 'practice.js'];
+const CORE_FILES = ['read.js', 'history.js', 'seat.js', 'output.js', 'practice.js', 'panel.js'];
 const coreDir = path.join(__dirname, '..', '..', 'core');
 
 function loadCore() {

@@ -107,7 +107,8 @@ function spreadsheetFor(sheets) {
       if (sheets.has(name)) throw new Error('A sheet named "' + name + '" already exists');
       const s = new Sheet(name); sheets.set(name, s); return s;
     },
-    getSheets: () => [...sheets.values()]
+    getSheets: () => [...sheets.values()],
+    setActiveSheet(s) { this.active = s.getName(); return s; }
   };
 }
 // A fake SpreadsheetApp.getUi(). Answers are queued by the test: 'OK', 'CANCEL', 'YES', 'NO' for
@@ -130,6 +131,8 @@ function fakeUi() {
       const a = ui.answers.shift();
       return { getSelectedButton: () => a.button || Button.OK, getResponseText: () => a.text || '' };
     },
+    // The dashboard: kept so a test can see that it opened, and with what page.
+    showModelessDialog(page, title) { ui.shown.push({ kind: 'dialog', title, page }); },
     createMenu(name) {
       const menu = { name, items: [], addItem(label, fn) { menu.items.push([label, fn]); return menu; }, addSeparator() { return menu; }, addToUi() { ui.menus.push(menu); } };
       return menu;
@@ -146,6 +149,10 @@ function loadBundle(start = {}) {
   const spreadsheet = spreadsheetFor(sheets), ui = fakeUi();
   const context = vm.createContext({
     SpreadsheetApp: { getActiveSpreadsheet: () => spreadsheet, getUi: () => ui },
+    HtmlService: {
+      createHtmlOutput: html => ({ html, setWidth(w) { this.width = w; return this; }, setHeight(h) { this.height = h; return this; } }),
+      createHtmlOutputFromFile: name => { throw new Error('The fake has no HTML file named ' + name + '; the paste file carries the page as text.'); }
+    },
     Session: { getScriptTimeZone: () => 'America/New_York' },
     Utilities: { formatDate: () => '2026-12-01 09:00' }
   });
