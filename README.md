@@ -27,6 +27,23 @@ Google Sheets and Apps Script (plain JavaScript), pasted into the working spread
 
 ## How it works
 
+### The dashboard
+
+**Seated Meals > Open dashboard** opens one page beside the spreadsheet with this dinner's choices and the result of the last Sort. It is the easy way to run the tool; every menu item below still works on its own.
+
+- **How tables are built.** Mix everyone, or keep groups together by advisory, sport, form, boarding or day, or gender (whichever columns Students has).
+- **At each table.** Seats, faculty to aim for, waiters and assistant waiters, and which forms they come from.
+- **Faculty.** Whether faculty bringing family get their own table, whether the Festival Chorus is seated, and whether faculty who didn't answer the form are seated.
+- **Rules, most important first.** Tick a rule on or off, change its number, and drag it up or down (or use its arrows) to change its rank. A rule the chosen sort doesn't use is greyed, with the reason.
+- **The room.** The five rows of tables. Click a table to set it or take it out for this dinner. After a Sort, each table is colored (seated, or one to look at) and a click lists who sits there, with the waiter and assistant.
+- **Sort, Shuffle again, Check my edits.** The same Sort, Sort again with a new shuffle and Check again as the menu. Type your name and why first (it goes in SM Run log). A Sort that would replace an existing seating asks first. The result shows on the page: how many were seated, every check, and what needs a person, with links that open the full tabs.
+
+The page is drawn from the Event, Rules and Tables tabs and saves into them, so the page and the tabs always agree. Someone who would rather type into the tabs still can, and the page shows what they typed the next time it opens. Saving changes only the cells for what was picked; notes, extra rows and the other tabs are left alone. Lists of people (Not attending, Locked seats) stay in their tabs, and the page has links to them.
+
+In a spreadsheet whose script was approved before the dashboard existed, Google asks for permission once more the first time it runs, because the script now shows a page inside the spreadsheet. The page loads nothing from the internet and talks only to this spreadsheet's own script.
+
+### The menu
+
 Everything is under the **Seated Meals** menu in the spreadsheet. Each menu item first creates any missing setup tab (Event, Rules, Tables, Not attending, Locked seats, Seating history, Waiter history) with its defaults; it never overwrites one that exists. Every message says what happened and what to do next.
 
 **Sort.** Reads Students, Faculty, Faculty list, the setup tabs and the history tabs. If SM Seating exists it first asks whether to replace it (rows in Locked seats stay put), then asks who is running it and why, for SM Run log; Cancel changes nothing. Then: who's coming (the current season's students minus Not attending, and the faculty who answered Yes and aren't in the Festival Chorus), locked seats, the faculty (anyone bringing family first, each the only faculty at their table, then new faculty each with a mentor, then colleagues who asked for each other, then everyone else, close to Adults per table at every table), the students (Mixed deals each form across the tables; Together keeps a group at the same tables), better seats (swaps that improve the rules by rank), and waiters. It writes SM Seating, the four shared tabs, SM Check and SM Needs you, and adds a row to SM Run log. Ties are broken by a fixed shuffle from the Seed, never by the alphabet.
@@ -99,7 +116,7 @@ The first draft of the form (questions "Your name", "Will you attend this seated
 3. Reload the spreadsheet. A **Seated Meals** menu appears.
 4. Seated Meals > **Make practice data**. The first run asks for permission: Review permissions, pick your account, Advanced, Go to the project (unsafe), Allow. It's your own script, and it can only touch this spreadsheet. You should see Students, Faculty, Faculty list, Not attending, Past event and the setup tabs.
 5. Seated Meals > **Add a past event to history**, name "Practice dinner B", date 2026-11-10. It says how many rows matched; SM Needs you lists the two planted rows that don't (a misspelled name and a student who doesn't exist).
-6. Seated Meals > **Sort**. Type who you are and why. It says how many students and faculty it seated. Read **SM Check** (every row should be Pass or Not checked) and **SM Needs you** (the planted data problems: a student with no email, a duplicate row, faculty who didn't answer, and so on). Look at one table in **SM By table**: two faculty, then about seven students from at least three forms, one Waiter and one Assistant.
+6. Seated Meals > **Open dashboard**, type who you are and why, and press **Sort**. Or use Seated Meals > **Sort**, which asks the same thing in a box. It says how many students and faculty it seated. Read **SM Check** (every row should be Pass or Not checked) and **SM Needs you** (the planted data problems: a student with no email, a duplicate row, faculty who didn't answer, and so on). Look at one table in **SM By table**: two faculty, then about seven students from at least three forms, one Waiter and one Assistant.
 7. In **SM Seating**, change one student's Table to another table and run **Check again**. SM Check still passes (or flags the table if you made it too full), and the shared tabs follow your edit.
 
 ### Real run, in the school's Google account
@@ -144,12 +161,14 @@ case-g-seated-meals/
 │   ├── seat.js                ← Sort steps 1 to 8, the rules and the checks
 │   ├── history.js             ← the last event, waiting this year, the past-event importer
 │   ├── output.js              ← the rows for every SM tab and the finish messages
-│   └── practice.js            ← the practice data generator
+│   ├── practice.js            ← the practice data generator
+│   └── panel.js               ← the dashboard's settings: tabs to page, and page to cells
 ├── apps-script/
 │   ├── Main.gs                ← the menu, handlers and write helpers (the only file that touches Sheets)
+│   ├── Dashboard.html         ← the dashboard page (runs in the browser, inside the spreadsheet)
 │   └── *.gs                   ← generated copies of core/ (npm run bundle)
 ├── paste-into-apps-script/
-│   └── SeatedMeals.gs         ← generated: the one file to paste into the Apps Script editor
+│   └── SeatedMeals.gs         ← generated: the one file to paste into the Apps Script editor (the page rides inside it)
 ├── scripts/
 │   ├── build-apps-script.cjs  ← npm run bundle
 │   └── demo.cjs               ← npm run demo
