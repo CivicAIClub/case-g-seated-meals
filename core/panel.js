@@ -29,6 +29,13 @@ var SMPanel = (function () {
 
   // ---------- Reading: the tabs as one object for the page ----------
 
+  // A run log time as "2026-12-08 13:25". Sheets hands back a typed time as a Date.
+  function timeText(v) {
+    if (Object.prototype.toString.call(v) !== '[object Date]' || isNaN(v.getTime())) return text(v);
+    function two(n) { return (n < 10 ? '0' : '') + n; }
+    return v.getFullYear() + '-' + two(v.getMonth() + 1) + '-' + two(v.getDate()) + ' ' + two(v.getHours()) + ':' + two(v.getMinutes());
+  }
+
   // The last Sort or Check again, read back from the SM tabs, or null before the first Sort.
   function lastResult(tabs) {
     var seatingValues = tabs['SM Seating'], checkValues = tabs['SM Check'];
@@ -57,7 +64,7 @@ var SMPanel = (function () {
       if (last.needs.first.length < 5) last.needs.first.push([text(row[0]), text(row[1]), text(row[3])]);
     });
     var log = (tabs['SM Run log'] || []).filter(function (row) { return text(row[0]) !== ''; });
-    if (log.length > 1) last.run = { time: text(log[log.length - 1][0]), who: text(log[log.length - 1][1]) };
+    if (log.length > 1) last.run = { time: timeText(log[log.length - 1][0]), who: text(log[log.length - 1][1]) };
     return last;
   }
 

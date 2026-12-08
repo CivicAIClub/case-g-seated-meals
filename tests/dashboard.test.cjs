@@ -90,6 +90,9 @@ test('after a Sort the state has the result: counts, every check, each table\'s 
   assert.equal(last.needs.count, 13);
   assert.equal(last.needs.first.length, 5);
   assert.deepEqual(last.run, { time: '2026-12-03 14:00', who: 'Tester, trying it' });
+  // In a real spreadsheet the time comes back as a Date.
+  tabs['SM Run log'] = [SMOutput.RUN_LOG_HEADERS, [new Date(2026, 11, 8, 13, 25), 'Tester, again']];
+  assert.deepEqual(plain(SMPanel.state(tabs)).last.run, { time: '2026-12-08 13:25', who: 'Tester, again' });
 });
 
 // ---------- SMPanel.edits ----------
