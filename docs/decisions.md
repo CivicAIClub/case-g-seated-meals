@@ -147,6 +147,9 @@ The real form had 73 answers by Dec 8. Of about 96 colleagues named, 30 were a s
 - **(check)** A colleague typed as one word is tried as a last name first, then as a first name. A first name matches only a person's whole first name from Faculty list (or another name they go by there), never an initial, so "J" or the form's "Testwood, A" never matches by first name. Guests are never matched this way.
 - A first name two faculty share is not guessed: SM Needs you lists both, the same as a shared last name. A word that is one person's last name and another's first name goes to the last name.
 - Without Faculty list the tool only knows first initials, so a first name can't match anyone yet. The SM Needs you row for such a request says that a Faculty list with full names fixes it.
+- The colleagues question is required, so people also wrote sentences in it. A part that says "anyone" in other words ("Happy to be with anyone!", "I don't really have a preference", "happy to sit with most faculty") asks for nobody, the same as "No preference".
+- Names separated by periods ("Avery Testwood. Blake Samplefield.Casey Mockstone") are read one by one. A period after a title or an initial ("Dr. Testwood", "J. Testwood", "St. Laurent") does not split, and a leading title (Mr, Mrs, Ms, Mx, Dr) is dropped before matching.
+- **(check)** An answer that says the person won't be at the dinner ("will not be attending dinner.", "on paternity leave this week", "I will not be on campus" under Other) gets its own SM Needs you row: "If they are not coming to this dinner, add them to Not attending." The tool does not leave them out by itself, because the form is answered once for the year and "this week" may not mean this dinner. An empty seat is a smaller problem than a faculty member with none.
 
 ## Done checklist
 

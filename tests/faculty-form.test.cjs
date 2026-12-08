@@ -204,6 +204,32 @@ test('answers that mean nobody ask for nobody and need no one', () => {
   });
 });
 
+test('colleague answers that say "anyone" in a sentence ask for nobody', () => {
+  ['Happy to be with anyone!', 'happy to sit with most faculty', 'I don\u2019t really have a preference', 'No strong preference', 'Everyone is great', 'I don\'t mind'].forEach((typed, i) => {
+    const model = read([formAnswer('Alpha' + i + ', A', { colleagues: typed }), formAnswer('Anyone, B')]), a = model.adults[0];
+    assert.deepEqual([...a.colleagueIds], [], typed);
+    assert.deepEqual(needsFor(model, a.name), [], typed);
+  });
+});
+
+test('names split by periods are read one by one, but a title or an initial keeps its name', () => {
+  const by = byName(read([formAnswer('Theta, I', { colleagues: 'Jo Iota. Kay Kappa.Lu Lambda' }), formAnswer('Iota, J'), formAnswer('Kappa, K'), formAnswer('Lambda, L')]));
+  assert.deepEqual([...by['Theta, I'].colleagueIds], ['iota.j@example.org', 'kappa.k@example.org', 'lambda.l@example.org']);
+  const titled = read([formAnswer('Theta, I', { colleagues: 'Dr. Iota, K. Kappa' }), formAnswer('Iota, J'), formAnswer('Kappa, K')]);
+  assert.deepEqual([...byName(titled)['Theta, I'].colleagueIds], ['iota.j@example.org', 'kappa.k@example.org']);
+  assert.deepEqual(needsFor(titled, 'Theta, I'), []);
+});
+
+test('someone who writes that they won\'t be at the dinner is flagged for Not attending, not read as a name', () => {
+  const model = read([formAnswer('Alpha, A', { colleagues: 'will not be attending dinner.' }), formAnswer('Beta, B', { colleagues: 'I will be on paternity leave this week' }),
+    formAnswer('Gamma, G', { guests: 'Other', other: 'I will not be on campus', colleagues: '', newText: '' }), formAnswer('Delta, D', { guests: 'Other', other: 'One faculty spouse, one child', colleagues: '', newText: '' })]);
+  assert.deepEqual(needsFor(model, 'Alpha, A'), ['Wrote "will not be attending dinner." in the colleagues question. If they are not coming to this dinner, add them to Not attending.']);
+  assert.deepEqual(needsFor(model, 'Beta, B'), ['Wrote "I will be on paternity leave this week" in the colleagues question. If they are not coming to this dinner, add them to Not attending.']);
+  assert.deepEqual(needsFor(model, 'Gamma, G'), ['Chose "Other" for guests and wrote: "I will not be on campus". If they are not coming to this dinner, add them to Not attending.']);
+  assert.match(needsFor(model, 'Delta, D')[0], /No guest seat was held\./);
+  assert.ok(model.adults.every(a => a.attending), 'they stay seated until a person adds them to Not attending');
+});
+
 test('colleagues can be named by last name alone, by full name, or last name first', () => {
   const list = [['Ida Theta', 'ida.theta@example.org', ''], ['Jo Iota', 'jo.iota@example.org', ''], ['Kay Kappa', 'kay.kappa@example.org', ''], ['Lu Lambda', 'lu.lambda@example.org', '']];
   const model = read([formAnswer('Theta, I', { email: 'ida.theta@example.org', colleagues: 'Iota, Kay Kappa and Lambda L' }),

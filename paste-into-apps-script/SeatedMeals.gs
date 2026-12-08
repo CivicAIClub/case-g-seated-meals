@@ -244,9 +244,30 @@ var SMRead = (function () {
     return { names: names, mentioned: true, unnamed: unnamed };
   }
   // Question 6, cleaned: the colleague names typed, or none for "No preference" and the like.
+  // A part of a colleagues answer that says "anyone" in a sentence of its own ("Happy to be with
+  // anyone!", "I don't really have a preference", "happy to sit with most faculty").
+  var ANYONE = /\b(anyone|anybody|any one|everyone|everybody|whoever|most (faculty|people|colleagues|folks)|no (real |strong |particular )?preferences?|(dont|do not|doesnt|does not|really dont) (really )?(have (a|any) preferences?|mind|care|matter))\b/;
+  // An answer that says the person won't be at the dinner ("will not be attending dinner.", "I
+  // will be on paternity leave this week", "I will not be on campus").
+  var AWAY = /\b((will )?not (be )?(attending|coming|there|here|on campus|able to (come|attend|make it))|wont be (there|attending|coming|on campus|here)|on (paternity |maternity |medical |family )?leave|cant (make it|attend|come)|away (that|this) (week|day|night))\b/;
+  function awayNote(v) { return text(v) !== '' && AWAY.test(answerKey(v)) ? text(v) : ''; }
+  // The colleagues answer as names. Names may be split by commas, "and", new lines, or periods
+  // ("Avery Testwood. Blake Samplefield.Casey Mockstone"); a period after a title or an initial
+  // ("Dr. Testwood", "J. Testwood", "St. Laurent") does not split, and a title is dropped.
   function colleagueAnswer(v) {
-    if (meansNobody(v, NO_PREFERENCE)) return [];
-    return splitNames(v).filter(function (piece) { return !meansNobody(piece, NO_PREFERENCE); });
+    if (meansNobody(v, NO_PREFERENCE) || awayNote(v)) return [];
+    var pieces = [];
+    splitNames(v).forEach(function (piece) {
+      var parts = piece.split(/\.\s*(?=[A-Z])/), held = '';
+      parts.forEach(function (part, i) {
+        var word = held + part;
+        if (i < parts.length - 1 && /(^|\s)(mr|mrs|ms|dr|st|jr|sr|[a-z])$/i.test(part)) { held = word + '. '; return; }
+        held = '';
+        // A title at the start is dropped, since faculty are listed by name ("Dr. Testwood").
+        pieces.push(text(word.replace(/\.\s*$/, '').replace(/^(mr|mrs|ms|mx|dr)\.?\s+/i, '')));
+      });
+    });
+    return pieces.filter(function (piece) { return piece !== '' && !meansNobody(piece, NO_PREFERENCE) && !ANYONE.test(answerKey(piece)); });
   }
 
   // ---------- Name matching (used for faculty answers and by SMHistory for past events) ----------
@@ -910,8 +931,12 @@ var SMRead = (function () {
       if (count.unreadable) need(p, 'Guest seats answer "' + a.seats + '" is not a number, so it was read as blank.');
       if (count.spouse) linkSpouse(p);
       if (count.other) {
-        need(p, 'Chose "Other" for guests' + (a.other ? ' and wrote: "' + a.other + '"' : '') + '. No guest seat was held. To hold seats, change the guest answer in their Faculty row to a number (for example 3) and Sort again.');
+        need(p, 'Chose "Other" for guests' + (a.other ? ' and wrote: "' + a.other + '"' : '') + '. ' + (awayNote(a.other)
+          ? 'If they are not coming to this dinner, add them to Not attending.'
+          : 'No guest seat was held. To hold seats, change the guest answer in their Faculty row to a number (for example 3) and Sort again.'));
       }
+      // The colleagues question is required, so some people use it to say they won't be there.
+      if (awayNote(a.colleagues)) need(p, 'Wrote "' + awayNote(a.colleagues) + '" in the colleagues question. If they are not coming to this dinner, add them to Not attending.');
       p.guestSeats = guestSeatCount(p, q4, count.seats, facultyNamed);
       colleagueAnswer(a.colleagues).forEach(function (typed) {
         var m = findColleague(typed, p, true);
