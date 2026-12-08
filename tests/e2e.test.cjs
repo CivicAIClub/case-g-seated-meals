@@ -13,7 +13,7 @@ test('the menu has every item, each pointing at a handler that exists', () => {
   b.context.onOpen();
   const menu = b.ui.menus[0];
   assert.equal(menu.name, 'Seated Meals');
-  assert.deepEqual(menu.items.map(i => i[0]), ['Sort', 'Sort again with a new shuffle', 'Check again', 'Save this event to history', 'Add a past event to history', 'Make practice data']);
+  assert.deepEqual(menu.items.map(i => i[0]), ['Open dashboard', 'Sort', 'Sort again with a new shuffle', 'Check again', 'Save this event to history', 'Add a past event to history', 'Make practice data']);
   menu.items.forEach(([, fn]) => { assert.equal(typeof b.context[fn], 'function', fn); assert.ok(!fn.endsWith('_')); });
 });
 

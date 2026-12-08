@@ -2469,13 +2469,255 @@ var SMPractice = (function () {
   return { make: make, mulberry32: mulberry32, STUDENT_HEADERS: STUDENT_HEADERS, FACULTY_HEADERS: FACULTY_HEADERS, PAST_A: PAST_A, PAST_B: PAST_B };
 }());
 
+// Generated from core/panel.js by npm run bundle. Edit core/panel.js, then rebuild.
+/*
+ * Seated Meals: the dashboard's settings.
+ *
+ * The dashboard is one page that shows the choices for a dinner (how tables are built, which
+ * rules are on and in what order, which tables are set) and the result of the last Sort. This
+ * file is the part of it with no Sheets calls: state() reads the tabs into one plain object for
+ * the page to draw, and edits() turns what a person picked on the page into the cells to change
+ * in the Event, Rules and Tables tabs. Main.gs does the reading and the writing.
+ *
+ * The page and the tabs always agree, because the page is drawn from the tabs and saves into the
+ * tabs. Someone who would rather type into Event and Rules still can.
+ */
+var SMPanel = (function () {
+  'use strict';
+
+  var text = SMRead.text, norm = SMRead.norm, wholeNumber = SMRead.wholeNumber;
+
+  // What Together can group by: the label shown, and the Students column it needs.
+  var TOGETHER = [['Advisory', 'Advisory'], ['Sport', 'Sport'], ['Form', 'Form'], ['Boarding or day', 'Boarding or day'], ['Gender', 'Gender'], ['Dorm', 'Dorm']];
+  // Rules that only one of the two sorts uses, and rules that need a Students column.
+  var ONLY_FOR = { forms: 'Mixed', perForm: 'Mixed', neighbors: 'Together' };
+  var NEEDS_COLUMN = { gender: 'Gender', boarding: 'Boarding or day' };
+  var HAS_VALUE = { forms: true, perForm: true };
+  var TABS = ['Event', 'Rules', 'Tables'];
+
+  function ruleDefault(id) { return SMRead.RULE_DEFAULTS.filter(function (d) { return d.id === id; })[0]; }
+  function eventNote(key) { var d = SMRead.EVENT_DEFAULTS.filter(function (e) { return e[0] === key; })[0]; return d ? d[2] : ''; }
+  function yesNo(v) { return v ? 'Yes' : 'No'; }
+
+  // ---------- Reading: the tabs as one object for the page ----------
+
+  // The last Sort or Check again, read back from the SM tabs, or null before the first Sort.
+  function lastResult(tabs) {
+    var seatingValues = tabs['SM Seating'], checkValues = tabs['SM Check'];
+    if (!seatingValues || !seatingValues.length) return null;
+    var seating;
+    try { seating = SMRead.readSeating(seatingValues); } catch (e) { return null; }
+    var last = { seated: { students: 0, faculty: 0, guests: 0 }, tables: {}, check: [], counts: { pass: 0, warning: 0, fail: 0, notChecked: 0 }, needs: { count: 0, first: [] }, run: null };
+    seating.forEach(function (r) {
+      var kind = norm(r.kind) === 'faculty' ? 'faculty' : norm(r.kind) === 'guest' ? 'guests' : 'students';
+      last.seated[kind]++;
+      var key = isNaN(r.table) ? r.tableText : String(r.table);
+      var t = last.tables[key] || (last.tables[key] = { students: 0, faculty: 0, guests: 0, people: [] });
+      t[kind]++;
+      t.people.push([r.name, kind === 'faculty' ? 'Faculty' : kind === 'guests' ? 'Guest' : r.form, r.role]);
+    });
+    (checkValues || []).slice(1).forEach(function (row) {
+      var rule = text(row[0]), result = text(row[1]);
+      if (!rule) return;
+      last.check.push({ rule: rule, result: result, details: text(row[2]) });
+      var n = norm(result);
+      if (n === 'pass') last.counts.pass++; else if (n === 'warning') last.counts.warning++; else if (n === 'fail') last.counts.fail++; else last.counts.notChecked++;
+    });
+    (tabs['SM Needs you'] || []).slice(1).forEach(function (row) {
+      if (!text(row[0]) && !text(row[1])) return;
+      last.needs.count++;
+      if (last.needs.first.length < 5) last.needs.first.push([text(row[0]), text(row[1]), text(row[3])]);
+    });
+    var log = (tabs['SM Run log'] || []).filter(function (row) { return text(row[0]) !== ''; });
+    if (log.length > 1) last.run = { time: text(log[log.length - 1][0]), who: text(log[log.length - 1][1]) };
+    return last;
+  }
+
+  // Everything the dashboard shows. Never throws for a problem a person can fix: the settings are
+  // still returned, and the problem is listed in problems so the page can say what to do.
+  function state(tabs) {
+    var defaults = SMRead.setupDefaults(), problems = [];
+    var ev = SMRead.readEvent(tabs['Event'] || defaults['Event']);
+    var rules = SMRead.readRules(tabs['Rules'] || defaults['Rules'], ev);
+    var tables = SMRead.readTables(tabs['Tables'] || defaults['Tables'], ev);
+
+    var model = null, people = null, forms = SMRead.FORM_ORDER.slice(), columns = {};
+    try {
+      model = SMRead.readWorkbook(tabs);
+      forms = model.forms.slice();
+      var idx = SMRead.columnsOf('Students', tabs['Students'], model.event).idx;
+      TOGETHER.forEach(function (t) { columns[t[1]] = idx[t[1]] >= 0; });
+      var ctx = SMSeat.prepare(model), guests = 0, seats = 0;
+      ctx.units.forEach(function (u) { guests += u.guests.length; });
+      ctx.tables.forEach(function (t) { seats += t.seats; });
+      people = {
+        students: ctx.students.length, faculty: ctx.adults.length, guests: guests, total: ctx.students.length + ctx.adults.length + guests,
+        tablesSet: ctx.tables.length, seats: seats, season: model.season.label,
+        notAttending: model.notAttending.length, locked: model.locks.length,
+        chorus: model.adults.filter(function (a) { return a.chorus; }).length
+      };
+      model.warnings.forEach(function (w) { problems.push(w); });
+    } catch (e) {
+      ev.warnings.forEach(function (w) { problems.push(w); });
+      problems.push(e && e.message ? e.message : String(e));
+    }
+
+    function formChoice(list) {
+      if (!list) return null;
+      return forms.filter(function (f) { return list.indexOf(norm(f)) >= 0; });
+    }
+    var together = TOGETHER.filter(function (t) { return !model || columns[t[1]]; }).map(function (t) { return t[0]; });
+    var chosen = TOGETHER.filter(function (t) { return norm(t[0]) === norm(ev.togetherBy) || (norm(ev.togetherBy) === 'boarding' && t[0] === 'Boarding or day'); })[0];
+    var togetherBy = chosen ? chosen[0] : ev.togetherBy;
+    if (together.indexOf(togetherBy) < 0) together.push(togetherBy);
+
+    return {
+      event: {
+        name: ev.name, date: ev.date, sort: ev.sort, togetherBy: togetherBy,
+        seats: ev.seatsPerTable, adults: ev.adultsPerTable, waiters: ev.waitersPerTable, assistants: ev.assistantsPerTable,
+        waiterForms: formChoice(ev.waiterForms), assistantForms: formChoice(ev.assistantForms),
+        seatNoAnswer: ev.facultyNoAnswer === 'Seat', seatChorus: ev.chorus === 'Seat', familyOwnTable: ev.familyOwnTable, seed: ev.seed
+      },
+      choices: { together: together, forms: forms },
+      rules: rules.map(function (r) {
+        var need = NEEDS_COLUMN[r.id];
+        return { id: r.id, text: ruleDefault(r.id).text, on: r.on, value: r.value, hasValue: !!HAS_VALUE[r.id], onlyFor: ONLY_FOR[r.id] || '',
+          needs: need || '', missing: !!(need && model && !columns[need]) };
+      }),
+      tables: tables.map(function (t) { return { num: t.num, row: t.row, inUse: t.inUse, seats: t.seats }; }),
+      people: people, problems: problems, last: lastResult(tabs)
+    };
+  }
+
+  // ---------- Writing: what a person picked, as cells to change ----------
+
+  // Checks what the page sent. Returns a list of problems in plain words (empty when it is fine).
+  function problemsWith(input) {
+    var out = [], e = (input && input.event) || {};
+    function whole(v, min, label) {
+      if (typeof v !== 'number' || isNaN(v) || Math.floor(v) !== v || v < min) out.push(label + ' has to be a whole number of at least ' + min + '.');
+    }
+    if (!input || !input.event || !input.rules || !input.tables) return ['The dashboard sent nothing to save. Close it and open it again.'];
+    if (text(e.name) === '') out.push('Give the dinner a name.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(text(e.date)) || !SMRead.dateKey(text(e.date))) out.push('Pick the dinner\'s date.');
+    if (e.sort !== 'Mixed' && e.sort !== 'Together') out.push('Pick how tables are built: mixed, or groups together.');
+    if (e.sort === 'Together' && text(e.togetherBy) === '') out.push('Pick what to keep together.');
+    whole(e.seats, 1, 'Seats per table');
+    whole(e.adults, 0, 'Faculty per table');
+    whole(e.waiters, 0, 'Waiters per table');
+    whole(e.assistants, 0, 'Assistants per table');
+    if (e.waiters > 0 && e.waiterForms && !e.waiterForms.length) out.push('Pick at least one form for waiters, or set waiters per table to 0.');
+    if (e.assistants > 0 && e.assistantForms && !e.assistantForms.length) out.push('Pick at least one form for assistants, or set assistants per table to 0.');
+    var seen = {};
+    input.rules.forEach(function (r) {
+      if (!ruleDefault(r.id) || seen[r.id]) { out.push('The rules list has a rule the tool doesn\'t know, or one twice. Close the dashboard and open it again.'); return; }
+      seen[r.id] = true;
+      if (HAS_VALUE[r.id]) whole(r.value, 1, '"' + ruleDefault(r.id).text + '"');
+    });
+    if (!input.tables.some(function (t) { return t.inUse; })) out.push('Set at least one table for this dinner.');
+    return out;
+  }
+
+  // The cells to change so the tabs say what the page says. Only cells whose meaning changes are
+  // listed, so notes, extra rows and anything typed by hand stay as they are. Returns
+  // { problems: [...] } and, when there are none, { tabs: { Event: { cells, append }, ... } }
+  // where a cell is { row, col, value } (both counted from 1) and append is whole rows to add.
+  function edits(tabs, input) {
+    var problems = problemsWith(input);
+    TABS.forEach(function (name) { if (!tabs[name] || !tabs[name].length) problems.push('There is no ' + name + ' tab. Run any Seated Meals menu item once to create it.'); });
+    if (problems.length) return { problems: problems };
+
+    var out = { Event: { cells: [], append: [] }, Rules: { cells: [], append: [] }, Tables: { cells: [], append: [] } };
+    var ev = SMRead.readEvent(tabs['Event']), e = input.event;
+
+    // Event: one row per setting, found by its key.
+    var ec = SMRead.columnsOf('Event', tabs['Event'], null), rowOf = {};
+    SMRead.dataRows(tabs['Event']).forEach(function (r) { var k = norm(r.cells[ec.idx.Key]); if (k && !rowOf[k]) rowOf[k] = r; });
+    // A whole row to add, with each value under its header.
+    function newRow(headers, byColumn, note) {
+      var row = headers.map(function () { return ''; }), noteAt = headers.map(norm).indexOf('note');
+      Object.keys(byColumn).forEach(function (i) { if (+i >= 0) row[+i] = byColumn[i]; });
+      if (noteAt >= 0) row[noteAt] = note;
+      return row;
+    }
+    // True when Event has a readable row for this setting. A value that was missing or unreadable
+    // (so the default was used) is written again even if it matches what the page says.
+    function rowHas(key) {
+      return !!rowOf[norm(key)] && !ev.warnings.some(function (w) { return w.indexOf('Event "' + key + '"') === 0; });
+    }
+    function setEvent(key, value, same) {
+      var r = rowOf[norm(key)], cells = {};
+      if (!r) {
+        cells[ec.idx.Key] = key; cells[ec.idx.Value] = value;
+        out.Event.append.push(newRow(ec.headers, cells, eventNote(key)));
+      } else if (!same) out.Event.cells.push({ row: r.row, col: ec.idx.Value + 1, value: value });
+    }
+    // Forms for waiters or assistants: null means every form, written as All. An empty list is
+    // only allowed when none are picked per table, so it is written as All too.
+    function formsText(list) { return !list || !list.length ? 'All' : list.join(', '); }
+    function sameForms(now, list) {
+      return (now ? now.slice().sort().join(',') : null) === (list && list.length ? list.map(norm).sort().join(',') : null);
+    }
+    setEvent('Event name', text(e.name), ev.name === text(e.name) && rowHas('Event name'));
+    setEvent('Date', text(e.date), ev.date === text(e.date) && rowHas('Date'));
+    setEvent('Sort', e.sort, ev.sort === e.sort && rowHas('Sort'));
+    setEvent('Together by', text(e.togetherBy) || 'Advisory', norm(ev.togetherBy) === norm(text(e.togetherBy) || 'Advisory'));
+    setEvent('Seats per table', e.seats, ev.seatsPerTable === e.seats && rowHas('Seats per table'));
+    setEvent('Adults per table', e.adults, ev.adultsPerTable === e.adults && rowHas('Adults per table'));
+    setEvent('Waiters per table', e.waiters, ev.waitersPerTable === e.waiters && rowHas('Waiters per table'));
+    setEvent('Assistants per table', e.assistants, ev.assistantsPerTable === e.assistants && rowHas('Assistants per table'));
+    setEvent('Waiter forms', formsText(e.waiterForms), sameForms(ev.waiterForms, e.waiterForms));
+    setEvent('Assistant forms', formsText(e.assistantForms), sameForms(ev.assistantForms, e.assistantForms));
+    setEvent("Faculty who didn't answer", e.seatNoAnswer ? 'Seat' : "Don't seat", (ev.facultyNoAnswer === 'Seat') === !!e.seatNoAnswer && rowHas("Faculty who didn't answer"));
+    setEvent('Festival Chorus', e.seatChorus ? 'Seat' : "Don't seat", (ev.chorus === 'Seat') === !!e.seatChorus && rowHas('Festival Chorus'));
+    setEvent('Faculty bringing family', e.familyOwnTable ? 'Own table' : 'Shared', ev.familyOwnTable === !!e.familyOwnTable && rowHas('Faculty bringing family'));
+
+    // Rules: rank is the order on the page.
+    var rc = SMRead.columnsOf('Rules', tabs['Rules'], ev), ruleRow = {}, now = {};
+    SMRead.dataRows(tabs['Rules']).forEach(function (r) { var id = SMRead.ruleId(text(r.cells[rc.idx.Rule])); if (id && !ruleRow[id]) ruleRow[id] = r; });
+    SMRead.readRules(tabs['Rules'], ev).forEach(function (r) { now[r.id] = r; });
+    input.rules.forEach(function (r, i) {
+      var row = ruleRow[r.id], def = ruleDefault(r.id), rank = i + 1, value = HAS_VALUE[r.id] ? r.value : def.value;
+      if (!row) {
+        var cells = {};
+        cells[rc.idx.Rank] = rank; cells[rc.idx.Rule] = def.text; cells[rc.idx.On] = yesNo(r.on); cells[rc.idx.Value] = value;
+        out.Rules.append.push(newRow(rc.headers, cells, def.note));
+        return;
+      }
+      if (wholeNumber(text(row.cells[rc.idx.Rank])) !== rank) out.Rules.cells.push({ row: row.row, col: rc.idx.Rank + 1, value: rank });
+      if (now[r.id].on !== !!r.on) out.Rules.cells.push({ row: row.row, col: rc.idx.On + 1, value: yesNo(r.on) });
+      if (HAS_VALUE[r.id] && rc.idx.Value >= 0 && wholeNumber(text(row.cells[rc.idx.Value])) !== value) out.Rules.cells.push({ row: row.row, col: rc.idx.Value + 1, value: value });
+    });
+
+    // Tables: which are set for this dinner.
+    var tc = SMRead.columnsOf('Tables', tabs['Tables'], ev), tableRow = {}, tableNow = {};
+    SMRead.dataRows(tabs['Tables']).forEach(function (r) { var n = wholeNumber(text(r.cells[tc.idx.Table])); if (!isNaN(n) && !tableRow[n]) tableRow[n] = r; });
+    SMRead.readTables(tabs['Tables'], ev).forEach(function (t) { tableNow[t.num] = t; });
+    input.tables.forEach(function (t) {
+      var row = tableRow[t.num];
+      if (!row) return;
+      if (tableNow[t.num].inUse !== !!t.inUse) out.Tables.cells.push({ row: row.row, col: tc.idx['In use'] + 1, value: yesNo(t.inUse) });
+    });
+    return { problems: [], tabs: out };
+  }
+
+  // How many cells and rows a set of edits changes, for the "Saved" line.
+  function editCount(e) {
+    var n = 0;
+    TABS.forEach(function (name) { n += e.tabs[name].cells.length + e.tabs[name].append.length; });
+    return n;
+  }
+
+  return { TABS: TABS, state: state, edits: edits, editCount: editCount, lastResult: lastResult, problemsWith: problemsWith };
+}());
+
 /** @OnlyCurrentDoc */
 /*
  * Seated Meals: the Google Sheets side.
  *
- * The menu, what each menu item does, reading the tabs and every write. This is the only file
- * that touches SpreadsheetApp. The seating itself is in the core files (SMRead, SMHistory, SMSeat,
- * SMOutput, SMPractice), which never call Sheets.
+ * The menu, what each menu item does, the dashboard's side of the script, reading the tabs and
+ * every write. This is the only file that touches SpreadsheetApp. The seating itself is in the
+ * core files (SMRead, SMHistory, SMSeat, SMOutput, SMPractice, SMPanel), which never call Sheets.
  *
  * Every write goes through the helpers near the bottom, and each one throws on a tab it isn't for,
  * so the program can never write to the tabs people fill in (Students, Faculty, Faculty list,
@@ -2486,12 +2728,17 @@ var SM_SETUP_TABS = ['Event', 'Rules', 'Tables', 'Not attending', 'Locked seats'
 var SM_HISTORY_TABS = ['Seating history', 'Waiter history'];
 var SM_APPEND_TABS = ['Seating history', 'Waiter history', 'SM Run log'];
 var SM_PRACTICE_TABS = ['Students', 'Faculty', 'Faculty list', 'Not attending', 'Past event'];
+var SM_SETTINGS_TABS = ['Event', 'Rules', 'Tables'];
+// Tabs the dashboard reads on top of SM_READ_TABS, to show the last result.
+var SM_RESULT_TABS = ['SM Check', 'SM Needs you', 'SM Run log'];
 var SM_READ_TABS = ['Event', 'Rules', 'Tables', 'Students', 'Faculty', 'Faculty list', 'Not attending', 'Locked seats', 'Seating history', 'Waiter history', 'SM Seating', 'Past event'];
 
 // ---------- Menu ----------
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Seated Meals')
+    .addItem('Open dashboard', 'SM_openDashboard')
+    .addSeparator()
     .addItem('Sort', 'SM_sort')
     .addItem('Sort again with a new shuffle', 'SM_sortAgain')
     .addItem('Check again', 'SM_checkAgain')
@@ -2523,10 +2770,11 @@ function smRun_(action) {
 
 // ---------- Reading ----------
 
-// Every tab the program reads, each with one getValues. A missing tab is null.
-function smReadTabs_() {
+// Every tab the program reads, each with one getValues. A missing tab is null. The dashboard also
+// reads the result tabs (more), to show the last Sort.
+function smReadTabs_(more) {
   var ss = SpreadsheetApp.getActiveSpreadsheet(), tabs = {};
-  SM_READ_TABS.forEach(function (name) {
+  SM_READ_TABS.concat(more || []).forEach(function (name) {
     var s = ss.getSheetByName(name);
     tabs[name] = s && s.getLastRow() > 0 ? s.getDataRange().getValues() : null;
   });
@@ -2566,6 +2814,11 @@ function smSort_(newShuffle) {
   var who = smPrompt_(label, 'Who is running this, and why? (goes in SM Run log)');
   if (who === null) return label + ' cancelled. Nothing changed.';
   if (who === '') return label + ' needs an answer to "Who is running this, and why?" for SM Run log. Nothing changed; run it again and type a short answer.';
+  return smSortNow_(who, newShuffle);
+}
+// The sort itself, once someone has said who is running it: reads the tabs, seats everyone,
+// rewrites the SM tabs and adds a line to SM Run log. The menu and the dashboard both end here.
+function smSortNow_(who, newShuffle) {
   var tabs = smReadTabs_(), model = SMRead.readWorkbook(tabs);
   if (newShuffle) {
     model.event.seed = model.event.seed + 1;
@@ -2585,6 +2838,76 @@ function smCheckAgain_() {
   var result = SMSeat.checkAgain(model, seating), out = SMOutput.allTabs(model, result, false);
   SMOutput.TAB_ORDER.forEach(function (name) { if (out[name]) writeTab_(name, out[name]); });
   return SMOutput.checkMessage(result);
+}
+
+// ---------- Dashboard ----------
+
+// Opens the dashboard: one page for this dinner's choices and the last result. It stays open
+// beside the spreadsheet, and it reads and saves the same Event, Rules and Tables tabs.
+function SM_openDashboard() {
+  smRun_(function () {
+    smEnsureSetup_();
+    SpreadsheetApp.getUi().showModelessDialog(smDashboardPage_(), 'Seated Meals');
+  });
+}
+// The page comes from the paste file (SM_DASHBOARD_HTML, put there by npm run bundle). A project
+// that has the files one by one has it as an HTML file named Dashboard instead.
+function smDashboardPage_() {
+  var page = typeof SM_DASHBOARD_HTML === 'string' ? HtmlService.createHtmlOutput(SM_DASHBOARD_HTML) : HtmlService.createHtmlOutputFromFile('Dashboard');
+  return page.setWidth(1040).setHeight(620);
+}
+
+// The functions below are what the page calls. Each takes and returns text (JSON), and each
+// answers { state } on success, { problems: [...] } when what the page sent can't be saved, or
+// { stopped: '...' } when the spreadsheet has a problem a person has to fix first.
+function SM_dashLoad() { return smDash_(function () { return {}; }); }
+function SM_dashSave(json) {
+  return smDash_(function () {
+    var saved = smDashSave_(JSON.parse(json).settings);
+    return saved.problems.length ? { problems: saved.problems } : { message: saved.count ? 'Saved.' : 'Nothing to save.' };
+  });
+}
+function SM_dashSort(json) {
+  return smDash_(function () {
+    var input = JSON.parse(json), who = String(input.who || '').trim();
+    if (who === '') return { problems: ['Type your name and why first. It goes in SM Run log.'] };
+    if (SpreadsheetApp.getActiveSpreadsheet().getSheetByName('SM Seating') && !input.replace) return { confirm: true };
+    var saved = smDashSave_(input.settings);
+    if (saved.problems.length) return { problems: saved.problems };
+    return { message: smSortNow_(who, !!input.newShuffle) };
+  });
+}
+function SM_dashCheck(json) {
+  return smDash_(function () {
+    var saved = smDashSave_(JSON.parse(json).settings);
+    if (saved.problems.length) return { problems: saved.problems };
+    return { message: smCheckAgain_() };
+  });
+}
+// Shows one of the spreadsheet's own tabs behind the dashboard.
+function SM_dashShowTab(json) {
+  var name = String(JSON.parse(json).name || ''), ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (SM_READ_TABS.concat(SMOutput.TAB_ORDER, SM_RESULT_TABS).indexOf(name) < 0) return JSON.stringify({ stopped: 'The dashboard can\'t open "' + name + '".' });
+  var s = ss.getSheetByName(name);
+  if (!s) return JSON.stringify({ stopped: 'There is no ' + name + ' tab yet.' });
+  ss.setActiveSheet(s);
+  return JSON.stringify({});
+}
+// Runs one dashboard action and adds what the spreadsheet says now. A problem a person can fix
+// comes back as { stopped }, with the settings still shown, never as a bare error.
+function smDash_(action) {
+  var out;
+  smEnsureSetup_();
+  try { out = action(); } catch (e) { out = { stopped: (e && e.message ? e.message : String(e)) }; }
+  out.state = SMPanel.state(smReadTabs_(SM_RESULT_TABS));
+  return JSON.stringify(out);
+}
+// Saves what the page shows into Event, Rules and Tables. Returns { problems, count }.
+function smDashSave_(settings) {
+  var e = SMPanel.edits(smReadTabs_(), settings);
+  if (e.problems.length) return { problems: e.problems, count: 0 };
+  SM_SETTINGS_TABS.forEach(function (name) { setSettings_(name, e.tabs[name]); });
+  return { problems: [], count: SMPanel.editCount(e) };
 }
 
 // ---------- History ----------
@@ -2732,6 +3055,19 @@ function setEventValue_(key, value) {
   s.getRange(values.length + 1, 1, 1, 3).setValues([[key, SMOutput.safeCell(value), '']]);
 }
 
+// Changes single cells, and adds rows at the bottom, in Event, Rules or Tables. Only the dashboard
+// uses it, to save what a person picked there. Cells it isn't told about are left alone.
+function setSettings_(name, edit) {
+  if (SM_SETTINGS_TABS.indexOf(name) < 0) throw new Error('setSettings_ only writes Event, Rules and Tables, not "' + name + '".');
+  var s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  if (!s) throw new Error('There is no ' + name + ' tab.');
+  edit.cells.forEach(function (c) { s.getRange(c.row, c.col).setValue(SMOutput.safeCell(c.value)); });
+  if (!edit.append.length) return;
+  var grid = SMOutput.grid(edit.append), start = s.getLastRow() + 1;
+  makeRoom_(s, start + grid.length - 1, grid[0].length);
+  s.getRange(start, 1, grid.length, grid[0].length).setValues(grid);
+}
+
 // Make practice data's own writer. Refuses unless Students and Faculty are empty, so it can never
 // overwrite real data.
 function writePracticeTabs_(data) {
@@ -2747,3 +3083,569 @@ function writePracticeTabs_(data) {
     s.setFrozenRows(1);
   });
 }
+
+// Seated Meals: the dashboard page, as text. Generated from apps-script/Dashboard.html by npm run bundle. Edit that file, then rebuild.
+var SM_DASHBOARD_HTML = [
+  "<!DOCTYPE html>",
+  "<html>",
+  "<head>",
+  "<base target=\"_top\">",
+  "<meta charset=\"utf-8\">",
+  "<!--",
+  "  Seated Meals: the dashboard page.",
+  "",
+  "  One page for the choices of a dinner and the result of the last Sort. It is drawn from the",
+  "  Event, Rules and Tables tabs and saves back into them, so the page and the tabs always agree.",
+  "  It loads nothing from outside: no web addresses, no fonts, no images, no libraries. The only",
+  "  thing it talks to is this spreadsheet's own script, through the SM_dash functions in Main.gs.",
+  "",
+  "  Edit this file, then run npm run bundle. The bundle copies it into the paste file.",
+  "-->",
+  "<style>",
+  "  * { box-sizing: border-box; }",
+  "  html, body { margin: 0; height: 100%; }",
+  "  body { font: 13px/1.4 \"Google Sans\", Roboto, \"Segoe UI\", Arial, sans-serif; color: #1f2328; background: #f6f7f8; overflow: hidden; }",
+  "  button, input, select { font: inherit; color: inherit; }",
+  "  h2 { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #5b6470; margin: 0 0 8px; font-weight: 600; }",
+  "  .app { display: grid; grid-template-rows: auto auto 1fr auto; height: 100%; }",
+  "",
+  "  .top { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: #fff; border-bottom: 1px solid #dfe3e7; }",
+  "  .top input[type=text] { flex: 0 1 240px; font-size: 16px; font-weight: 600; border: 1px solid transparent; border-radius: 6px; padding: 4px 8px; background: transparent; }",
+  "  .top input[type=date] { border: 1px solid transparent; border-radius: 6px; padding: 4px 6px; background: transparent; color: #3c4450; }",
+  "  .top input:hover, .top input:focus { border-color: #c5ccd3; background: #fff; outline: none; }",
+  "  .people { margin-left: auto; text-align: right; color: #3c4450; font-size: 12px; line-height: 1.35; }",
+  "  .people b { font-weight: 600; color: #1f2328; }",
+  "  .people .tight { color: #b42318; font-weight: 600; }",
+  "",
+  "  .banner { padding: 8px 16px; font-size: 12.5px; border-bottom: 1px solid #f1c9a0; background: #fff4e5; color: #7a3d00; }",
+  "  .banner.bad { background: #fdecea; border-color: #f3b7b0; color: #8a1c12; }",
+  "  .banner ul { margin: 2px 0 0; padding-left: 18px; }",
+  "  .banner[hidden] { display: none; }",
+  "",
+  "  .cols { display: grid; grid-template-columns: 292px 310px 1fr; gap: 12px; padding: 12px 16px; min-height: 0; }",
+  "  .col { background: #fff; border: 1px solid #dfe3e7; border-radius: 10px; padding: 12px; overflow-y: auto; min-height: 0; }",
+  "  .group + .group { margin-top: 10px; padding-top: 10px; border-top: 1px solid #eceff2; }",
+  "",
+  "  .pick { display: block; border: 1.5px solid #dfe3e7; border-radius: 8px; padding: 6px 10px 6px 34px; margin-bottom: 6px; cursor: pointer; position: relative; }",
+  "  .pick input { position: absolute; left: 10px; top: 9px; margin: 0; accent-color: #17694b; }",
+  "  .pick.on { border-color: #17694b; background: #f1f8f5; }",
+  "  .pick strong { display: block; font-weight: 600; }",
+  "  .pick span { color: #5b6470; font-size: 12px; }",
+  "  .pick select { margin-top: 6px; width: 100%; padding: 4px 6px; border: 1px solid #c5ccd3; border-radius: 6px; background: #fff; }",
+  "",
+  "  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; }",
+  "  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-bottom: 8px; }",
+  "  .row label { flex: 1; }",
+  "  .num { width: 50px; padding: 4px 6px; border: 1px solid #c5ccd3; border-radius: 6px; text-align: center; background: #fff; }",
+  "  .num:focus, .pick select:focus, .who:focus { outline: 2px solid #9fd3bf; border-color: #17694b; }",
+  "  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }",
+  "  .chip { border: 1px solid #c5ccd3; border-radius: 999px; padding: 1px 6px; font-size: 11.5px; cursor: pointer; background: #fff; user-select: none; }",
+  "  .chip.on { background: #17694b; border-color: #17694b; color: #fff; }",
+  "  .chip input { display: none; }",
+  "  .hint { color: #5b6470; font-size: 12px; margin: 0 0 4px; }",
+  "  .check { display: flex; gap: 8px; align-items: flex-start; margin: 5px 0; cursor: pointer; }",
+  "  .check input { margin: 2px 0 0; accent-color: #17694b; }",
+  "  .check small { display: block; color: #5b6470; font-size: 11.5px; }",
+  "  .linklist { display: flex; flex-wrap: wrap; gap: 0 14px; }",
+  "  .link { border: 0; background: none; padding: 2px 0; color: #17694b; cursor: pointer; text-align: left; font-weight: 500; }",
+  "  .link:hover { text-decoration: underline; }",
+  "",
+  "  .rules { list-style: none; margin: 0; padding: 0; }",
+  "  .rule { display: grid; grid-template-columns: 14px 18px 16px 1fr 20px; gap: 6px; align-items: start; padding: 7px 6px; border: 1px solid #e3e7eb; border-radius: 8px; margin-bottom: 5px; background: #fff; }",
+  "  .rule.off .text { color: #7b8490; }",
+  "  .rule.idle { background: #f6f7f8; }",
+  "  .rule.drag { opacity: .4; }",
+  "  .rule.over { border-color: #17694b; box-shadow: 0 -2px 0 #17694b; }",
+  "  .grip { cursor: grab; color: #a3abb5; font-size: 13px; line-height: 18px; letter-spacing: -2px; user-select: none; }",
+  "  .rank { color: #5b6470; font-size: 12px; line-height: 18px; text-align: right; font-variant-numeric: tabular-nums; }",
+  "  .rule input[type=checkbox] { margin: 2px 0 0; accent-color: #17694b; }",
+  "  .rule .text { line-height: 18px; }",
+  "  .rule .text .num { width: 40px; padding: 0 2px; height: 20px; margin: 0 2px; }",
+  "  .rule .why { display: block; color: #8a6100; font-size: 11.5px; }",
+  "  .moves { display: flex; flex-direction: column; }",
+  "  .moves button { border: 0; background: none; color: #7b8490; cursor: pointer; padding: 0; height: 12px; line-height: 12px; font-size: 9px; }",
+  "  .moves button:hover { color: #17694b; }",
+  "  .moves button:disabled { color: #d5dae0; cursor: default; }",
+  "",
+  "  .room { display: flex; flex-direction: column; gap: 6px; }",
+  "  .roomrow { display: flex; gap: 5px; }",
+  "  .t { width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid #9aa4af; background: #fff; font-size: 11.5px; font-weight: 600; cursor: pointer; padding: 0; color: #1f2328; font-variant-numeric: tabular-nums; }",
+  "  .t.unset { border-style: dashed; border-color: #c5ccd3; color: #a3abb5; background: #f6f7f8; font-weight: 400; }",
+  "  .t.ok { background: #e3f3ec; border-color: #17694b; }",
+  "  .t.warn { background: #fff1d6; border-color: #b87400; }",
+  "  .t.bad { background: #fde3df; border-color: #b42318; }",
+  "  .t.sel { box-shadow: 0 0 0 3px #9fd3bf; }",
+  "  .legend { display: flex; flex-wrap: wrap; gap: 10px; color: #5b6470; font-size: 11.5px; margin: 8px 0 0; }",
+  "  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #9aa4af; vertical-align: -1px; margin-right: 4px; }",
+  "  .legend .unset { border-style: dashed; border-color: #c5ccd3; }",
+  "  .legend .ok { background: #e3f3ec; border-color: #17694b; }",
+  "  .legend .warn { background: #fff1d6; border-color: #b87400; }",
+  "",
+  "  .tabs { display: flex; gap: 4px; margin: 12px 0 8px; border-bottom: 1px solid #e3e7eb; }",
+  "  .tab { border: 0; background: none; padding: 6px 8px; cursor: pointer; color: #5b6470; border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 500; }",
+  "  .tab.on { color: #17694b; border-color: #17694b; }",
+  "  .pane[hidden] { display: none; }",
+  "  .head { font-weight: 600; margin: 0 0 6px; }",
+  "  .badges { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }",
+  "  .badge { border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 600; }",
+  "  .badge.pass { background: #e3f3ec; color: #0f5138; }",
+  "  .badge.warning { background: #fff1d6; color: #7a4d00; }",
+  "  .badge.fail { background: #fde3df; color: #8a1c12; }",
+  "  .badge.none { background: #eceff2; color: #5b6470; }",
+  "  .item { border-left: 3px solid #c5ccd3; padding: 3px 0 3px 8px; margin: 0 0 7px; }",
+  "  .item.pass { border-color: #17694b; }",
+  "  .item.warning { border-color: #b87400; }",
+  "  .item.fail { border-color: #b42318; }",
+  "  .item b { font-weight: 600; }",
+  "  .item p { margin: 1px 0 0; color: #3c4450; font-size: 12px; overflow-wrap: anywhere; }",
+  "  .who-list { margin: 4px 0 0; padding: 0; list-style: none; columns: 2; column-gap: 12px; font-size: 12px; }",
+  "  .who-list li { break-inside: avoid; padding: 1px 0; }",
+  "  .who-list em { font-style: normal; color: #5b6470; }",
+  "  .who-list .role { color: #17694b; font-weight: 600; }",
+  "  .empty { color: #5b6470; font-size: 12.5px; }",
+  "  details { margin: 6px 0; }",
+  "  summary { cursor: pointer; }",
+  "",
+  "  .bottom { display: flex; align-items: center; gap: 8px; padding: 10px 16px; background: #fff; border-top: 1px solid #dfe3e7; }",
+  "  .status { flex: 1; min-width: 0; color: #3c4450; font-size: 12.5px; }",
+  "  .status.changed { color: #7a4d00; }",
+  "  .who { width: 230px; padding: 6px 8px; border: 1px solid #c5ccd3; border-radius: 6px; }",
+  "  .who.need { border-color: #b42318; outline: 2px solid #f3b7b0; }",
+  "  .btn { border: 1px solid #c5ccd3; background: #fff; border-radius: 6px; padding: 6px 12px; cursor: pointer; font-weight: 500; white-space: nowrap; }",
+  "  .btn:hover { background: #f1f3f5; }",
+  "  .btn.main { background: #17694b; border-color: #17694b; color: #fff; padding: 6px 22px; }",
+  "  .btn.main:hover { background: #125a40; }",
+  "  .btn:disabled { opacity: .5; cursor: default; }",
+  "  .confirm { display: flex; align-items: center; gap: 8px; flex: 1; color: #7a3d00; font-size: 12.5px; }",
+  "  [hidden] { display: none !important; }",
+  "  .loading { display: flex; height: 100%; align-items: center; justify-content: center; color: #5b6470; }",
+  "</style>",
+  "</head>",
+  "<body>",
+  "<div id=\"loading\" class=\"loading\">Reading the spreadsheet...</div>",
+  "",
+  "<div id=\"app\" class=\"app\" hidden>",
+  "  <div class=\"top\">",
+  "    <input type=\"text\" id=\"name\" aria-label=\"Name of the dinner\">",
+  "    <input type=\"date\" id=\"date\" aria-label=\"Date of the dinner\">",
+  "    <div class=\"people\" id=\"people\"></div>",
+  "  </div>",
+  "",
+  "  <div class=\"banner\" id=\"banner\" hidden></div>",
+  "",
+  "  <div class=\"cols\">",
+  "    <div class=\"col\">",
+  "      <div class=\"group\">",
+  "        <h2>How tables are built</h2>",
+  "        <label class=\"pick\" id=\"pickMixed\">",
+  "          <input type=\"radio\" name=\"sort\" value=\"Mixed\">",
+  "          <strong>Mix everyone</strong>",
+  "          <span>Every table gets students from several forms.</span>",
+  "        </label>",
+  "        <label class=\"pick\" id=\"pickTogether\">",
+  "          <input type=\"radio\" name=\"sort\" value=\"Together\">",
+  "          <strong>Keep groups together</strong>",
+  "          <span>A group shares a table, or neighboring tables if it is too big for one.</span>",
+  "          <select id=\"together\" aria-label=\"Keep together by\"></select>",
+  "        </label>",
+  "      </div>",
+  "",
+  "      <div class=\"group\">",
+  "        <h2>At each table</h2>",
+  "        <div class=\"pair\">",
+  "          <div class=\"row\"><label for=\"seats\">Seats</label><input class=\"num\" type=\"number\" id=\"seats\" min=\"1\" step=\"1\"></div>",
+  "          <div class=\"row\"><label for=\"adults\">Faculty</label><input class=\"num\" type=\"number\" id=\"adults\" min=\"0\" step=\"1\"></div>",
+  "          <div class=\"row\"><label for=\"waiters\">Waiters</label><input class=\"num\" type=\"number\" id=\"waiters\" min=\"0\" step=\"1\"></div>",
+  "          <div class=\"row\"><label for=\"assistants\">Assistants</label><input class=\"num\" type=\"number\" id=\"assistants\" min=\"0\" step=\"1\"></div>",
+  "        </div>",
+  "        <p class=\"hint\">Waiters come from</p>",
+  "        <div class=\"chips\" id=\"waiterForms\"></div>",
+  "        <p class=\"hint\">Assistant waiters come from</p>",
+  "        <div class=\"chips\" id=\"assistantForms\"></div>",
+  "      </div>",
+  "",
+  "      <div class=\"group\">",
+  "        <h2>Faculty</h2>",
+  "        <label class=\"check\"><input type=\"checkbox\" id=\"familyOwnTable\"><span>Faculty bringing family get their own table</span></label>",
+  "        <label class=\"check\"><input type=\"checkbox\" id=\"seatChorus\"><span>Seat faculty in the Festival Chorus<small>Off for Candlelight, when they eat early.</small></span></label>",
+  "        <label class=\"check\"><input type=\"checkbox\" id=\"seatNoAnswer\"><span>Seat faculty who didn't answer the form</span></label>",
+  "      </div>",
+  "",
+  "      <div class=\"group\">",
+  "        <h2>Lists of people</h2>",
+  "        <div class=\"linklist\" id=\"lists\"></div>",
+  "      </div>",
+  "    </div>",
+  "",
+  "    <div class=\"col\">",
+  "      <h2>Rules, most important first</h2>",
+  "      <p class=\"hint\">Drag a rule up or down to change its rank. Untick a rule to turn it off.</p>",
+  "      <ul class=\"rules\" id=\"rules\"></ul>",
+  "    </div>",
+  "",
+  "    <div class=\"col\">",
+  "      <h2>The room</h2>",
+  "      <div class=\"room\" id=\"room\"></div>",
+  "      <div class=\"legend\">",
+  "        <span><i class=\"ok\"></i>Seated</span>",
+  "        <span><i class=\"warn\"></i>Look at this one</span>",
+  "        <span><i></i>Set, not sorted yet</span>",
+  "        <span><i class=\"unset\"></i>Not set</span>",
+  "      </div>",
+  "",
+  "      <div class=\"tabs\">",
+  "        <button class=\"tab\" data-pane=\"result\" type=\"button\">Result</button>",
+  "        <button class=\"tab\" data-pane=\"table\" type=\"button\">Table</button>",
+  "        <button class=\"tab\" data-pane=\"needs\" type=\"button\">Needs you</button>",
+  "      </div>",
+  "      <div class=\"pane\" id=\"pane-result\"></div>",
+  "      <div class=\"pane\" id=\"pane-table\" hidden></div>",
+  "      <div class=\"pane\" id=\"pane-needs\" hidden></div>",
+  "    </div>",
+  "  </div>",
+  "",
+  "  <div class=\"bottom\">",
+  "    <div class=\"status\" id=\"status\"></div>",
+  "    <div class=\"confirm\" id=\"confirm\" hidden>",
+  "      <span>This replaces the current seating, including changes made by hand. Locked seats stay put.</span>",
+  "      <button class=\"btn main\" id=\"confirmYes\" type=\"button\">Replace it</button>",
+  "      <button class=\"btn\" id=\"confirmNo\" type=\"button\">Cancel</button>",
+  "    </div>",
+  "    <input class=\"who\" id=\"who\" type=\"text\" placeholder=\"Your name and why (for the run log)\" aria-label=\"Your name and why\">",
+  "    <button class=\"btn\" id=\"save\" type=\"button\" hidden>Save settings</button>",
+  "    <button class=\"btn\" id=\"check\" type=\"button\" title=\"After editing SM Seating by hand, checks every rule again.\">Check my edits</button>",
+  "    <button class=\"btn\" id=\"shuffle\" type=\"button\" title=\"Same settings, a different arrangement.\">Shuffle again</button>",
+  "    <button class=\"btn main\" id=\"sort\" type=\"button\">Sort</button>",
+  "  </div>",
+  "</div>",
+  "",
+  "<script>",
+  "  'use strict';",
+  "  // S is what the spreadsheet says (from the script). E is what the page shows, which a person",
+  "  // may have changed. Sort, Shuffle again, Check my edits and Save settings all save E first.",
+  "  var S = null, E = null, savedText = '', selected = null, pane = 'result', busy = false, note = '', pending = null, stopped = null;",
+  "",
+  "  function $(id) { return document.getElementById(id); }",
+  "  function esc(v) { return String(v === null || v === undefined ? '' : v).replace(/[&<>\"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }",
+  "  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }",
+  "  function copy(v) { return JSON.parse(JSON.stringify(v)); }",
+  "  function whole(el, min) { var n = parseInt(el.value, 10); return isNaN(n) ? NaN : Math.max(min, n); }",
+  "",
+  "  // ---------- Talking to the spreadsheet's script ----------",
+  "",
+  "  function call(name, arg, done) {",
+  "    setBusy(true);",
+  "    var run = google.script.run",
+  "      .withSuccessHandler(function (json) { setBusy(false); done(JSON.parse(json)); })",
+  "      .withFailureHandler(function (err) { setBusy(false); stopped = [err && err.message ? err.message : String(err)]; if (S) render(); else showBanner(stopped); });",
+  "    if (arg === undefined) run[name](); else run[name](JSON.stringify(arg));",
+  "  }",
+  "  // Every answer from the script has the same shape; this shows it.",
+  "  function take(r) {",
+  "    if (r.problems && r.problems.length) { stopped = r.problems; render(); return false; }",
+  "    if (r.stopped) { stopped = [r.stopped]; if (r.state) load(r.state); else if (S) render(); else showBanner(stopped); return false; }",
+  "    stopped = null;",
+  "    note = r.message || '';",
+  "    if (r.state) load(r.state); else render();",
+  "    return true;",
+  "  }",
+  "  function load(state) {",
+  "    S = state;",
+  "    E = { event: copy(S.event), rules: copy(S.rules), tables: copy(S.tables) };",
+  "    savedText = JSON.stringify(settings());",
+  "    if (selected !== null && !E.tables.some(function (t) { return t.num === selected; })) selected = null;",
+  "    $('loading').hidden = true;",
+  "    $('app').hidden = false;",
+  "    render();",
+  "  }",
+  "  // What gets saved: only the choices, in the shape the script checks.",
+  "  function settings() {",
+  "    var e = E.event;",
+  "    function forms(list) { return !list || list.length === S.choices.forms.length ? null : list; }",
+  "    return {",
+  "      event: { name: e.name, date: e.date, sort: e.sort, togetherBy: e.togetherBy, seats: e.seats, adults: e.adults, waiters: e.waiters, assistants: e.assistants,",
+  "        waiterForms: forms(e.waiterForms), assistantForms: forms(e.assistantForms), seatNoAnswer: e.seatNoAnswer, seatChorus: e.seatChorus, familyOwnTable: e.familyOwnTable },",
+  "      rules: E.rules.map(function (r) { return { id: r.id, on: r.on, value: r.value }; }),",
+  "      tables: E.tables.map(function (t) { return { num: t.num, inUse: t.inUse }; })",
+  "    };",
+  "  }",
+  "  function changed() { return JSON.stringify(settings()) !== savedText; }",
+  "",
+  "  // ---------- Drawing ----------",
+  "",
+  "  function setBusy(b) {",
+  "    busy = b;",
+  "    ['sort', 'shuffle', 'check', 'save', 'confirmYes'].forEach(function (id) { $(id).disabled = b; });",
+  "    if (b) $('status').textContent = 'Working...';",
+  "    else if (S) renderStatus();",
+  "  }",
+  "  // What stopped the last action, or what stops any Sort (a missing Students tab, for example).",
+  "  function showBanner(lines) {",
+  "    var el = $('banner');",
+  "    if ($('app').hidden && lines && lines.length) { $('loading').textContent = lines.join(' '); return; }",
+  "    if (!lines || !lines.length) { el.hidden = true; return; }",
+  "    el.className = 'banner bad';",
+  "    el.innerHTML = lines.length === 1 ? esc(lines[0]) : '<ul>' + lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>';",
+  "    el.hidden = false;",
+  "  }",
+  "",
+  "  function render() {",
+  "    var e = E.event;",
+  "    if (document.activeElement !== $('name')) $('name').value = e.name;",
+  "    $('date').value = e.date;",
+  "    renderPeople();",
+  "    // The banner shows what stops a Sort. Notes that don't stop it are listed under Result.",
+  "    showBanner(stopped || (S.people ? [] : S.problems));",
+  "",
+  "    $('pickMixed').className = 'pick' + (e.sort === 'Mixed' ? ' on' : '');",
+  "    $('pickTogether').className = 'pick' + (e.sort === 'Together' ? ' on' : '');",
+  "    document.querySelector('input[name=sort][value=' + e.sort + ']').checked = true;",
+  "    $('together').innerHTML = S.choices.together.map(function (t) { return '<option' + (t === e.togetherBy ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('');",
+  "    $('together').disabled = e.sort !== 'Together';",
+  "    ['seats', 'adults', 'waiters', 'assistants'].forEach(function (k) { if (document.activeElement !== $(k)) $(k).value = isNaN(e[k]) ? '' : e[k]; });",
+  "    renderChips('waiterForms');",
+  "    renderChips('assistantForms');",
+  "    ['familyOwnTable', 'seatChorus', 'seatNoAnswer'].forEach(function (k) { $(k).checked = !!e[k]; });",
+  "    renderLists();",
+  "    renderRules();",
+  "    renderRoom();",
+  "    renderPanes();",
+  "    renderStatus();",
+  "  }",
+  "",
+  "  function renderPeople() {",
+  "    var p = S.people, el = $('people');",
+  "    if (!p) { el.innerHTML = ''; return; }",
+  "    var set = E.tables.filter(function (t) { return t.inUse; }), seats = 0;",
+  "    set.forEach(function (t) { seats += t.seats === S.event.seats ? E.event.seats || 0 : t.seats; });",
+  "    var tight = p.total > seats;",
+  "    el.innerHTML = '<b>' + p.total + ' people</b>: ' + plural(p.students, 'student') + ', ' + p.faculty + ' faculty' + (p.guests ? ', ' + plural(p.guests, 'guest') : '') +",
+  "      '<br><span class=\"' + (tight ? 'tight' : '') + '\"><b>' + plural(set.length, 'table') + ' set</b>, ' + seats + ' seats' + (tight ? ': not enough' : '') + '</span>';",
+  "  }",
+  "",
+  "  function renderChips(key) {",
+  "    var list = E.event[key], all = S.choices.forms;",
+  "    $(key).innerHTML = all.map(function (f) {",
+  "      var on = !list || list.indexOf(f) >= 0;",
+  "      return '<label class=\"chip' + (on ? ' on' : '') + '\"><input type=\"checkbox\" data-forms=\"' + key + '\" value=\"' + esc(f) + '\"' + (on ? ' checked' : '') + '>' + esc(f) + '</label>';",
+  "    }).join('');",
+  "  }",
+  "",
+  "  function renderLists() {",
+  "    var p = S.people || { notAttending: 0, locked: 0 };",
+  "    $('lists').innerHTML =",
+  "      '<button class=\"link\" type=\"button\" data-show=\"Not attending\">Not attending (' + p.notAttending + ')</button>' +",
+  "      '<button class=\"link\" type=\"button\" data-show=\"Locked seats\">Locked seats (' + p.locked + ')</button>' +",
+  "      '<button class=\"link\" type=\"button\" data-show=\"Students\">Students</button>' +",
+  "      '<button class=\"link\" type=\"button\" data-show=\"Faculty\">Faculty answers</button>';",
+  "  }",
+  "",
+  "  function renderRules() {",
+  "    var sort = E.event.sort;",
+  "    $('rules').innerHTML = E.rules.map(function (r, i) {",
+  "      var idle = r.onlyFor && r.onlyFor !== sort, why = '';",
+  "      if (idle) why = r.onlyFor === 'Together' ? 'Only used when groups are kept together.' : 'Only used when everyone is mixed.';",
+  "      else if (r.missing && r.on) why = 'Students has no ' + r.needs + ' column, so this can\\'t be checked.';",
+  "      var text = esc(r.text);",
+  "      if (r.hasValue) text = text.replace('this many', '<input class=\"num\" type=\"number\" min=\"1\" step=\"1\" data-value=\"' + i + '\" value=\"' + esc(r.value) + '\" aria-label=\"How many\">');",
+  "      return '<li class=\"rule' + (r.on ? '' : ' off') + (idle ? ' idle' : '') + '\" draggable=\"true\" data-rule=\"' + i + '\">' +",
+  "        '<span class=\"grip\" title=\"Drag to change the rank\">&#8942;&#8942;</span>' +",
+  "        '<span class=\"rank\">' + (i + 1) + '</span>' +",
+  "        '<input type=\"checkbox\" data-on=\"' + i + '\"' + (r.on ? ' checked' : '') + ' aria-label=\"Rule on\">' +",
+  "        '<span class=\"text\">' + text + (why ? '<span class=\"why\">' + esc(why) + '</span>' : '') + '</span>' +",
+  "        '<span class=\"moves\"><button type=\"button\" data-move=\"' + i + '\" data-by=\"-1\" title=\"Move up\"' + (i === 0 ? ' disabled' : '') + '>&#9650;</button>' +",
+  "        '<button type=\"button\" data-move=\"' + i + '\" data-by=\"1\" title=\"Move down\"' + (i === E.rules.length - 1 ? ' disabled' : '') + '>&#9660;</button></span></li>';",
+  "    }).join('');",
+  "  }",
+  "",
+  "  // How one table looks on the map: not set, set, seated, or seated with something to look at.",
+  "  function tableLook(t) {",
+  "    if (!t.inUse) return 'unset';",
+  "    var seated = S.last && S.last.tables[String(t.num)];",
+  "    if (!seated) return '';",
+  "    var people = seated.students + seated.faculty + seated.guests;",
+  "    if (people > t.seats) return 'bad';",
+  "    if (!seated.faculty) return 'warn';",
+  "    return 'ok';",
+  "  }",
+  "  function renderRoom() {",
+  "    var rows = {}, order = [];",
+  "    E.tables.forEach(function (t) { var k = t.row || '?'; if (!rows[k]) { rows[k] = []; order.push(k); } rows[k].push(t); });",
+  "    $('room').innerHTML = order.map(function (k) {",
+  "      return '<div class=\"roomrow\">' + rows[k].map(function (t) {",
+  "        var seated = S.last && S.last.tables[String(t.num)], n = seated ? seated.students + seated.faculty + seated.guests : 0;",
+  "        var title = 'Table ' + t.num + (t.inUse ? (seated ? ': ' + plural(n, 'person').replace('persons', 'people') + ', ' + seated.faculty + ' faculty' : ': set') : ': not set');",
+  "        return '<button type=\"button\" class=\"t ' + tableLook(t) + (selected === t.num ? ' sel' : '') + '\" data-table=\"' + t.num + '\" title=\"' + esc(title) + '\">' + t.num + '</button>';",
+  "      }).join('') + '</div>';",
+  "    }).join('');",
+  "  }",
+  "",
+  "  function renderPanes() {",
+  "    var tabs = document.querySelectorAll('.tab');",
+  "    for (var i = 0; i < tabs.length; i++) tabs[i].className = 'tab' + (tabs[i].getAttribute('data-pane') === pane ? ' on' : '');",
+  "    ['result', 'table', 'needs'].forEach(function (p) { $('pane-' + p).hidden = p !== pane; });",
+  "    var last = S.last, needsTab = document.querySelector('.tab[data-pane=needs]');",
+  "    needsTab.textContent = 'Needs you' + (last ? ' (' + last.needs.count + ')' : '');",
+  "",
+  "    // Result",
+  "    var html = '';",
+  "    if (!last) html = '<p class=\"empty\">Nothing is sorted yet. Pick how tables are built, put the rules in order, then press Sort.</p>';",
+  "    else {",
+  "      var c = last.counts;",
+  "      html += '<p class=\"head\">Seated ' + plural(last.seated.students, 'student') + ' and ' + last.seated.faculty + ' faculty' + (last.seated.guests ? ' with ' + plural(last.seated.guests, 'guest') : '') + '.</p>';",
+  "      html += '<div class=\"badges\"><span class=\"badge pass\">' + c.pass + ' passed</span>' +",
+  "        '<span class=\"badge ' + (c.warning ? 'warning' : 'none') + '\">' + plural(c.warning, 'warning') + '</span>' +",
+  "        '<span class=\"badge ' + (c.fail ? 'fail' : 'none') + '\">' + c.fail + ' failed</span></div>';",
+  "      var open = last.check.filter(function (r) { return /^(warning|fail)$/i.test(r.result); });",
+  "      if (!open.length) html += '<p class=\"empty\">Every check passed.</p>';",
+  "      html += open.map(checkItem).join('');",
+  "      html += '<div class=\"linklist\"><button class=\"link\" type=\"button\" data-show=\"SM By table\">Open the table list</button>' +",
+  "        '<button class=\"link\" type=\"button\" data-show=\"SM Seating\">Change seats by hand</button></div>';",
+  "      html += '<details><summary class=\"link\">All ' + last.check.length + ' checks</summary>' + last.check.map(checkItem).join('') + '</details>';",
+  "    }",
+  "    if (S.people && S.problems.length) html += S.problems.map(function (p) { return '<div class=\"item\"><p>' + esc(p) + '</p></div>'; }).join('');",
+  "    if (last && last.run) html += '<p class=\"hint\">Last sorted ' + esc(last.run.time) + ' by ' + esc(last.run.who) + '.</p>';",
+  "    $('pane-result').innerHTML = html;",
+  "",
+  "    // Table",
+  "    var t = selected === null ? null : E.tables.filter(function (x) { return x.num === selected; })[0];",
+  "    if (!t) $('pane-table').innerHTML = '<p class=\"empty\">Click a table on the map to see who sits there, or to set it or take it out for this dinner.</p>';",
+  "    else {",
+  "      var seated = last && last.tables[String(t.num)];",
+  "      var out = '<p class=\"head\">Table ' + t.num + (t.row ? ', row ' + esc(t.row) : '') + '</p>' +",
+  "        '<label class=\"check\"><input type=\"checkbox\" id=\"tableSet\"' + (t.inUse ? ' checked' : '') + '><span>Set for this dinner<small>' + t.seats + ' seats</small></span></label>';",
+  "      if (seated) {",
+  "        if (changed()) out += '<p class=\"hint\">Who sat here in the last sort:</p>';",
+  "        out += '<ul class=\"who-list\">' + seated.people.map(function (p) {",
+  "          return '<li>' + esc(p[0]) + ' <em>' + esc(p[1]) + '</em>' + (p[2] ? ' <span class=\"role\">' + esc(p[2]) + '</span>' : '') + '</li>';",
+  "        }).join('') + '</ul>';",
+  "      } else if (last && t.inUse) out += '<p class=\"empty\">Nobody was seated here in the last sort.</p>';",
+  "      $('pane-table').innerHTML = out;",
+  "    }",
+  "",
+  "    // Needs you",
+  "    if (!last) $('pane-needs').innerHTML = '<p class=\"empty\">After a sort, the things a person has to look at are listed here.</p>';",
+  "    else if (!last.needs.count) $('pane-needs').innerHTML = '<p class=\"empty\">Nothing needs a person right now.</p>';",
+  "    else {",
+  "      $('pane-needs').innerHTML = last.needs.first.map(function (n) { return '<div class=\"item\"><b>' + esc(n[1] || n[0]) + '</b><p>' + esc(n[2]) + '</p></div>'; }).join('') +",
+  "        (last.needs.count > last.needs.first.length ? '<p class=\"hint\">And ' + (last.needs.count - last.needs.first.length) + ' more.</p>' : '') +",
+  "        '<button class=\"link\" type=\"button\" data-show=\"SM Needs you\">Open all ' + last.needs.count + ' in SM Needs you</button>';",
+  "    }",
+  "  }",
+  "  function checkItem(r) {",
+  "    var kind = /^pass$/i.test(r.result) ? 'pass' : /^warning$/i.test(r.result) ? 'warning' : /^fail$/i.test(r.result) ? 'fail' : '';",
+  "    return '<div class=\"item ' + kind + '\"><b>' + esc(r.rule) + '</b><p>' + esc(r.result) + (r.details ? ': ' + esc(r.details) : '') + '</p></div>';",
+  "  }",
+  "",
+  "  function renderStatus() {",
+  "    var el = $('status'), dirty = changed();",
+  "    $('save').hidden = !dirty || !!pending;",
+  "    $('confirm').hidden = !pending;",
+  "    el.hidden = !!pending;",
+  "    $('who').hidden = !!pending;",
+  "    ['check', 'shuffle', 'sort'].forEach(function (id) { $(id).hidden = !!pending; });",
+  "    if (busy) { el.textContent = 'Working...'; return; }",
+  "    el.className = 'status' + (dirty ? ' changed' : '');",
+  "    if (dirty) el.textContent = S.last ? 'Settings changed since the last sort. Press Sort to use them.' : 'Press Sort to seat everyone with these settings.';",
+  "    else el.textContent = note ? note.split('\\n')[0].split(' Read SM Check')[0] : (S.last ? 'Showing the last sort.' : 'Press Sort to seat everyone.');",
+  "  }",
+  "",
+  "  // ---------- What a person does ----------",
+  "",
+  "  function runSort(newShuffle, replace) {",
+  "    var who = $('who').value.trim();",
+  "    if (!who) { $('who').className = 'who need'; $('who').focus(); $('status').textContent = 'Type your name and why first. It goes in the run log.'; return; }",
+  "    $('who').className = 'who';",
+  "    if (S.last && !replace) { pending = { newShuffle: newShuffle }; renderStatus(); return; }",
+  "    pending = null;",
+  "    stopped = null;",
+  "    call('SM_dashSort', { settings: settings(), who: who, newShuffle: newShuffle, replace: !!replace }, function (r) {",
+  "      // The script asks too, in case a seating appeared since this page was drawn.",
+  "      if (r.confirm) { pending = { newShuffle: newShuffle }; if (r.state) S.last = r.state.last; render(); return; }",
+  "      if (take(r)) { pane = 'result'; render(); }",
+  "    });",
+  "  }",
+  "",
+  "  document.addEventListener('change', function (ev) {",
+  "    var el = ev.target, e = E.event;",
+  "    if (el.name === 'sort') e.sort = el.value;",
+  "    else if (el.id === 'together') e.togetherBy = el.value;",
+  "    else if (el.id === 'date') e.date = el.value;",
+  "    else if (el.id === 'seats' || el.id === 'adults' || el.id === 'waiters' || el.id === 'assistants') e[el.id] = whole(el, el.id === 'seats' ? 1 : 0);",
+  "    else if (el.id === 'familyOwnTable' || el.id === 'seatChorus' || el.id === 'seatNoAnswer') e[el.id] = el.checked;",
+  "    else if (el.getAttribute('data-forms')) {",
+  "      var key = el.getAttribute('data-forms'), boxes = document.querySelectorAll('input[data-forms=' + key + ']'), list = [];",
+  "      for (var i = 0; i < boxes.length; i++) if (boxes[i].checked) list.push(boxes[i].value);",
+  "      e[key] = list;",
+  "    }",
+  "    else if (el.getAttribute('data-on') !== null) E.rules[+el.getAttribute('data-on')].on = el.checked;",
+  "    else if (el.getAttribute('data-value') !== null) E.rules[+el.getAttribute('data-value')].value = whole(el, 1);",
+  "    else if (el.id === 'tableSet') { E.tables.forEach(function (t) { if (t.num === selected) t.inUse = el.checked; }); }",
+  "    else return;",
+  "    stopped = null;",
+  "    render();",
+  "  });",
+  "  $('name').addEventListener('input', function () { E.event.name = $('name').value; renderStatus(); });",
+  "  $('who').addEventListener('input', function () { $('who').className = 'who'; });",
+  "",
+  "  document.addEventListener('click', function (ev) {",
+  "    var el = ev.target;",
+  "    if (el.getAttribute('data-move') !== null) {",
+  "      var i = +el.getAttribute('data-move'), j = i + (+el.getAttribute('data-by'));",
+  "      if (j >= 0 && j < E.rules.length) { E.rules.splice(j, 0, E.rules.splice(i, 1)[0]); render(); }",
+  "    } else if (el.getAttribute('data-table') !== null) {",
+  "      selected = +el.getAttribute('data-table'); pane = 'table'; render();",
+  "    } else if (el.getAttribute('data-pane')) {",
+  "      pane = el.getAttribute('data-pane'); renderPanes();",
+  "    } else if (el.getAttribute('data-show')) {",
+  "      call('SM_dashShowTab', { name: el.getAttribute('data-show') }, function (r) { stopped = r.stopped ? [r.stopped] : null; render(); });",
+  "    }",
+  "  });",
+  "  $('sort').addEventListener('click', function () { runSort(false, false); });",
+  "  $('shuffle').addEventListener('click', function () { runSort(true, false); });",
+  "  $('confirmYes').addEventListener('click', function () { var p = pending; pending = null; runSort(p.newShuffle, true); });",
+  "  $('confirmNo').addEventListener('click', function () { pending = null; renderStatus(); });",
+  "  $('save').addEventListener('click', function () {",
+  "    stopped = null;",
+  "    call('SM_dashSave', { settings: settings() }, take);",
+  "  });",
+  "  $('check').addEventListener('click', function () {",
+  "    stopped = null;",
+  "    call('SM_dashCheck', { settings: settings() }, function (r) { if (take(r)) { pane = 'result'; render(); } });",
+  "  });",
+  "",
+  "  // Dragging a rule to a new rank.",
+  "  var dragging = null;",
+  "  function ruleAt(el) { while (el && el !== document && !(el.getAttribute && el.getAttribute('data-rule') !== null)) el = el.parentNode; return el && el !== document ? el : null; }",
+  "  $('rules').addEventListener('dragstart', function (ev) {",
+  "    var li = ruleAt(ev.target);",
+  "    if (!li) return;",
+  "    dragging = +li.getAttribute('data-rule');",
+  "    li.className += ' drag';",
+  "    ev.dataTransfer.effectAllowed = 'move';",
+  "    ev.dataTransfer.setData('text/plain', String(dragging));",
+  "  });",
+  "  $('rules').addEventListener('dragover', function (ev) {",
+  "    if (dragging === null) return;",
+  "    ev.preventDefault();",
+  "    var items = document.querySelectorAll('.rule'), li = ruleAt(ev.target);",
+  "    for (var i = 0; i < items.length; i++) items[i].className = items[i].className.replace(' over', '');",
+  "    if (li && +li.getAttribute('data-rule') !== dragging) li.className += ' over';",
+  "  });",
+  "  $('rules').addEventListener('drop', function (ev) {",
+  "    ev.preventDefault();",
+  "    var li = ruleAt(ev.target);",
+  "    if (dragging !== null && li) {",
+  "      var to = +li.getAttribute('data-rule');",
+  "      if (to !== dragging) E.rules.splice(to, 0, E.rules.splice(dragging, 1)[0]);",
+  "    }",
+  "    dragging = null;",
+  "    render();",
+  "  });",
+  "  $('rules').addEventListener('dragend', function () { dragging = null; renderRules(); });",
+  "",
+  "  call('SM_dashLoad', undefined, take);",
+  "</script>",
+  "</body>",
+  "</html>"
+].join('\n');
