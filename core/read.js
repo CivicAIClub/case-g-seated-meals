@@ -269,11 +269,12 @@ var SMRead = (function () {
   // order: shown first + last, legal first + last, the two in either order (last first), then last
   // name + first initial, then the same with the last name first ("Testwood, A", the way the
   // faculty form asks for names). A step that finds exactly one person wins; a step that finds
-  // more than one stops with ambiguous (closest then lists up to three of them). With
-  // lastNameAlone, a last name typed on its own ("Testwood") is one more step at the end; it is
-  // only asked for where a colleague is being named, never for guests, whose first names can be
-  // somebody's last name.
-  function matchName(typed, people, lastNameAlone) {
+  // more than one stops with ambiguous (closest then lists up to three of them). With oneName,
+  // two more steps come at the end: a last name typed on its own ("Testwood"), then a first name
+  // typed on its own ("Avery"), which needs the person's whole first name (from Faculty list; an
+  // initial alone never matches). They are only asked for where a colleague is being named, never
+  // for guests, whose first names can be somebody's last or first name.
+  function matchName(typed, people, oneName) {
     var w = nameWords(typed), joined = w.join(' ');
     if (!w.length) return { match: null, ambiguous: [], closest: [] };
     var tail = w.slice(1).join(' '), initial = w[0].charAt(0);
@@ -285,7 +286,10 @@ var SMRead = (function () {
       function (k) { return w.length === k.lastCount + 1 && tail === k.last && (k.shownInitial === initial || k.legalInitial === initial); },
       function (k) { return w.length === k.lastCount + 1 && head === k.last && (k.shownInitial === endInitial || k.legalInitial === endInitial); }
     ];
-    if (lastNameAlone) steps.push(function (k) { return k.last !== '' && joined === k.last; });
+    if (oneName) {
+      steps.push(function (k) { return k.last !== '' && joined === k.last; });
+      steps.push(function (k) { return (k.first.length > 1 && joined === k.first) || (k.legalFirst.length > 1 && joined === k.legalFirst); });
+    }
     for (var s = 0; s < steps.length; s++) {
       // A person matches a step when any name they go by does.
       var hits = people.filter(function (p) { return matchKeys(p).some(steps[s]); });
@@ -320,7 +324,8 @@ var SMRead = (function () {
     return {
       shown: nameKey(shownFirst + ' ' + lastName), legal: nameKey(legalFirst + ' ' + lastName),
       lastShown: nameKey(lastName + ' ' + shownFirst), lastLegal: nameKey(lastName + ' ' + legalFirst),
-      last: last.join(' '), lastCount: last.length, shownInitial: shown.charAt(0), legalInitial: legal.charAt(0)
+      last: last.join(' '), lastCount: last.length, shownInitial: shown.charAt(0), legalInitial: legal.charAt(0),
+      first: shown, legalFirst: legal
     };
   }
   // True when the words of a full name appear one after another inside the typed words, as in
@@ -803,19 +808,19 @@ var SMRead = (function () {
     }
 
     // Names typed in the answers are matched to the faculty: by email, then by name words. A
-    // colleague may be named by last name alone; a guest never is.
+    // colleague may be named by last name or first name alone; a guest never is.
     function others(self) { return adults.filter(function (a) { return a !== self; }); }
-    function findAdult(typed, self, lastNameAlone) {
+    function findAdult(typed, self, oneName) {
       if (typed.indexOf('@') >= 0) {
         var hit = byId[norm(typed)];
         return { match: hit && hit !== self ? hit : null, ambiguous: [], closest: [] };
       }
-      return matchName(typed, others(self), lastNameAlone);
+      return matchName(typed, others(self), oneName);
     }
     // The name as typed, or else a faculty member's full name inside it ("John Smithson, also
     // faculty", "Jane Smithson from the science department").
-    function findColleague(typed, self, lastNameAlone) {
-      var m = findAdult(typed, self, lastNameAlone);
+    function findColleague(typed, self, oneName) {
+      var m = findAdult(typed, self, oneName);
       if (m.match || m.ambiguous.length) return m;
       var inside = namedInside(typed, others(self));
       if (inside.length === 1) return { match: inside[0], ambiguous: [], closest: [] };
@@ -909,7 +914,10 @@ var SMRead = (function () {
         else if (m.ambiguous.length) need(p, 'Colleague "' + typed + '" matches more than one faculty member: ' + m.ambiguous.map(function (x) { return x.name; }).join(', ') + '.');
         else {
           var near = closestNames(typed, others(p));
-          need(p, 'Colleague "' + typed + '" doesn\'t match anyone on the faculty.' + (near.length ? ' Closest: ' + near.map(function (x) { return x.name; }).join(', ') + '.' : ''));
+          // Without Faculty list the tool knows only first initials, so a first name typed alone
+          // can't match anyone yet.
+          var firstOnly = !hasList && nameWords(typed).length === 1 ? ' A colleague named by first name only is matched once Faculty list has full names.' : '';
+          need(p, 'Colleague "' + typed + '" doesn\'t match anyone on the faculty.' + (near.length ? ' Closest: ' + near.map(function (x) { return x.name; }).join(', ') + '.' : '') + firstOnly);
         }
       });
     });

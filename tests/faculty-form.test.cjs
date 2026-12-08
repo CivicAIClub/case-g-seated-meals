@@ -212,6 +212,32 @@ test('colleagues can be named by last name alone, by full name, or last name fir
   assert.deepEqual(needsFor(model, 'Ida Theta'), []);
 });
 
+test('with a Faculty list, a colleague can be named by first name alone', () => {
+  const list = [['Ida Theta', 'ida.theta@example.org', ''], ['Jo Iota', 'jo.iota@example.org', ''], ['Kay Kappa', 'kay.kappa@example.org', '']];
+  const model = read([formAnswer('Theta, I', { email: 'ida.theta@example.org', colleagues: 'Jo, kay' }),
+    formAnswer('Iota, J', { email: 'jo.iota@example.org' }), formAnswer('Kappa, K', { email: 'kay.kappa@example.org' })], { list });
+  assert.deepEqual([...byName(model)['Ida Theta'].colleagueIds], ['jo.iota@example.org', 'kay.kappa@example.org']);
+  assert.deepEqual(needsFor(model, 'Ida Theta'), []);
+});
+
+test('a first name two faculty share is not guessed, and a last name wins over a first name', () => {
+  const list = [['Ida Theta', 'ida.theta@example.org', ''], ['Jo Iota', 'jo.iota@example.org', ''], ['Jo Kappa', 'jo.kappa@example.org', ''], ['Lu Jo', 'lu.jo@example.org', ''], ['Avery Lambda', 'avery.lambda@example.org', '']];
+  const answers = [formAnswer('Theta, I', { email: 'ida.theta@example.org', colleagues: 'Avery' }), formAnswer('Iota, J', { email: 'jo.iota@example.org' }),
+    formAnswer('Kappa, J', { email: 'jo.kappa@example.org' }), formAnswer('Jo, L', { email: 'lu.jo@example.org' }), formAnswer('Lambda, A', { email: 'avery.lambda@example.org', colleagues: 'Jo' })];
+  const by = byName(read(answers, { list }));
+  assert.deepEqual([...by['Ida Theta'].colleagueIds], ['avery.lambda@example.org']);
+  assert.deepEqual([...by['Avery Lambda'].colleagueIds], ['lu.jo@example.org'], '"Jo" is Lu Jo\'s last name, so that step wins');
+  const two = read([formAnswer('Theta, I', { email: 'ida.theta@example.org', colleagues: 'Jo' }), formAnswer('Iota, J', { email: 'jo.iota@example.org' }), formAnswer('Kappa, J', { email: 'jo.kappa@example.org' })],
+    { list: list.slice(0, 3) });
+  assert.deepEqual(needsFor(two, 'Ida Theta'), ['Colleague "Jo" matches more than one faculty member: Jo Iota, Jo Kappa.']);
+});
+
+test('without a Faculty list, a first name alone matches nobody, and SM Needs you says what would fix it', () => {
+  const model = read([formAnswer('Theta, I', { colleagues: 'Jo' }), formAnswer('Iota, J')]);
+  assert.deepEqual([...byName(model)['Theta, I'].colleagueIds], [], 'an initial is not a first name');
+  assert.match(needsFor(model, 'Theta, I')[0], /^Colleague "Jo" doesn't match anyone on the faculty\..* A colleague named by first name only is matched once Faculty list has full names\.$/);
+});
+
 test('a last name two faculty share is not guessed: SM Needs you lists both', () => {
   const model = read([formAnswer('Theta, I', { colleagues: 'Smithson' }), formAnswer('Smithson, J'), formAnswer('Smithson, P')]);
   assert.deepEqual([...byName(model)['Theta, I'].colleagueIds], []);

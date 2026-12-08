@@ -100,7 +100,7 @@ Mr. Gibbs sends the faculty one Google Form, "Seated Meal - Faculty Preference F
    - **1 non-faculty family member** or **2 non-faculty family member.** That many seats at their table. The form doesn't ask for names, so the lists show "Guest of <name>".
    - **Other.** No seat is held, and SM Needs you shows what they wrote in question 6. To hold seats, type a number over the guest answer in their Faculty row (for example 3) and Sort again.
 6. **OTHER Please describe your needs.** Shown in SM Needs you, word for word.
-7. **Please list up to three colleagues you'd enjoy sitting with.** Full names, last names alone, or "Last, First" all match. The question is required, so "None", "N/A", "No preference", "Anyone" and the like ask for nobody. Unknown names, and a last name two faculty share, go to SM Needs you.
+7. **Please list up to three colleagues you'd enjoy sitting with.** Full names, last names alone, first names alone, or "Last, First" all match. A first name alone needs Faculty list, since the form itself only asks for a first initial. The question is required, so "None", "N/A", "No preference", "Anyone" and the like ask for nobody. Unknown names, and a last name two faculty share, go to SM Needs you.
 8. **Are you new to Pomfret this year, or would you be glad to sit with a colleague who is?** "I am new to Pomfret" is seated with someone who answered "Please pair me with a new member of the faculty". "I prefer to sit with family or a veteran colleague" is neither.
 
 The form skips questions 7 and 8 for anyone bringing family, because a person bringing family doesn't also share the table with a colleague. The tool follows the same rule: they are the only faculty at their table (see Hard limits above).
