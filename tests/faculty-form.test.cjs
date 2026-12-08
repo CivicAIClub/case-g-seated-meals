@@ -177,6 +177,21 @@ test('with three who share a last name, the two who both said spouse are paired;
   assert.match(needsFor(unclear, 'Smithson, J')[0], /^Said a faculty spouse is joining, but more than one other faculty member has the last name Smithson \(Smithson, P, Smithson, T\), so the form can't tell who\./);
 });
 
+test('a faculty couple who sat together last time is not a repeat-tablemate warning', () => {
+  const history = [['Sundial 2026', '2026-09-09', 'smithson.j@example.org', 'Smithson, J', 38], ['Sundial 2026', '2026-09-09', 'smithson.p@example.org', 'Smithson, P', 38]];
+  const faculty = [formAnswer('Smithson, J', { guests: SPOUSE, colleagues: '', newText: '' }), formAnswer('Smithson, P', { guests: SPOUSE, colleagues: '', newText: '' })];
+  for (const n of ['Alpha, A', 'Beta, B', 'Gamma, G', 'Delta, D']) faculty.push(formAnswer(n));
+  const result = SMSeat.sort(read(faculty, { seatingHistory: history }));
+  assert.ok(Object.values(facultyAt(result)).some(names => names.includes('Smithson, J') && names.includes('Smithson, P')), 'still seated together');
+  assert.equal(checkRow(result, 'Rule 3: Nobody sits with a tablemate from the last event').result, 'Pass');
+  // Someone else from their old table at the same table again is still caught.
+  history.push(['Sundial 2026', '2026-09-09', 'alpha.a@example.org', 'Alpha, A', 38]);
+  const model = read(faculty, { seatingHistory: history, locks: [['alpha.a@example.org', '', 1, ''], ['smithson.j@example.org', '', 1, '']] });
+  const row = checkRow(SMSeat.sort(model), 'Rule 3: Nobody sits with a tablemate from the last event');
+  assert.equal(row.result, 'Warning');
+  assert.match(row.details, /^Table 1: (Alpha, A, Smithson, J|Smithson, J, Alpha, A) \(together at table 38 at Sundial 2026\)\.?/);
+});
+
 // ---------- New faculty ----------
 
 test('the three new-faculty answers are read: new, glad to be paired, or neither', () => {

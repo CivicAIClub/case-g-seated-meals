@@ -1311,6 +1311,9 @@ var SMSeat = (function () {
         for (var k = m.guestNames.length; k < m.guestSeats; k++) u.guests.push({ name: 'Guest of ' + m.name, host: m, named: false });
       });
       u.seats = u.members.length + u.guests.length;
+      // A household sits together on purpose, so it counts once for the repeat-tablemate rule:
+      // only its first member carries the household's last table into pair counting.
+      u.members.forEach(function (m, i) { m.pairsAs = u.members.length > 1 ? i === 0 : undefined; });
       // Bringing family (guests, or a faculty spouse in the same household). With "Faculty
       // bringing family" set to Own table, they are the only faculty at their table, so they are
       // not paired with a mentor, a new colleague or anyone who asked for them.
@@ -1421,7 +1424,7 @@ var SMSeat = (function () {
     }
     // Pairs of people who also shared a table last time: adding someone pairs them with everyone
     // here who had their old table.
-    if (p.lastTable !== null && p.lastTable !== undefined) {
+    if (p.lastTable !== null && p.lastTable !== undefined && p.pairsAs !== false) {
       if (sign > 0) { t.pairs += t.last[p.lastTable] || 0; t.last[p.lastTable] = (t.last[p.lastTable] || 0) + 1; }
       else { t.last[p.lastTable]--; t.pairs -= t.last[p.lastTable]; }
     }
@@ -2002,7 +2005,7 @@ var SMSeat = (function () {
       else if (rule.id === 'perForm') Object.keys(t.form).forEach(function (f) { if (t.form[f] > v) out.push('Table ' + tb.num + ': ' + t.form[f] + ' ' + f + ' students'); });
       else if (rule.id === 'tablemates') {
         var byLast = {};
-        people.forEach(function (p) { if (p.lastTable !== null && p.lastTable !== undefined) (byLast[p.lastTable] = byLast[p.lastTable] || []).push(p); });
+        people.forEach(function (p) { if (p.lastTable !== null && p.lastTable !== undefined && p.pairsAs !== false) (byLast[p.lastTable] = byLast[p.lastTable] || []).push(p); });
         Object.keys(byLast).forEach(function (L) { if (byLast[L].length > 1) out.push('Table ' + tb.num + ': ' + names(byLast[L]) + ' (together at table ' + L + ' at ' + ctx.last.event + ')'); });
       }
       else if (rule.id === 'waited') { if (t.students > 0 && t.waited === 0) out.push('Table ' + tb.num + ': nobody has waited before'); }

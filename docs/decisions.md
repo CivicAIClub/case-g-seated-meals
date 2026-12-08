@@ -140,6 +140,10 @@ At the first meeting the club proposed a dashboard: pick the sort for each event
 - **(check)** Known limit, found in the first real try: in a browser signed in to more than one Google account, where the school account isn't the first, the dashboard opens with "a server error occurred while reading from storage. Error code PERMISSION_DENIED". Google serves a script's page under the browser's first account, which has no access to the spreadsheet. No script can fix this. The way around it is a browser window signed in to the school account only. The menu items and the tabs don't use a page, so they keep working, which is one more reason they stay. Check this on Mr. Gibbs's computer before he relies on the dashboard.
 - **(check)** The page's clicks have no automated test in the repo, because that needs a browser and the repo takes no dependencies. The script side is tested against the fake spreadsheet. The page was clicked through in a headless browser against the fake spreadsheet (every control, drag and drop included) and then in a real spreadsheet on practice data.
 
+### A household counts once for repeat tablemates (Dec 8)
+
+- **(check)** The first real run warned that a faculty couple sat together at Sundial 2026 and again now. They are a household, so the tool seats them together every time on purpose. Rule 3 ("Nobody sits with a tablemate from the last event") now counts a household as one person: only its first member carries their last table into the count. Someone else from their old table at the same table again is still caught.
+
 ### First names in colleague requests (Dec 8)
 
 The real form had 73 answers by Dec 8. Of about 96 colleagues named, 30 were a single word, and only 7 of those were a respondent's last name: most people typed first names ("Avery, Jo"), the way colleagues talk to each other.
