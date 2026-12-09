@@ -287,6 +287,15 @@ test('"Same tables as" keeps everyone\'s table from that meal and picks the wait
   assert.match(r.message, /^Checked: 0 failures/);
 });
 
+test('"Same tables as" the meal in progress works when New meal saves it first', () => {
+  const b = webApp();
+  sort(b);
+  const id = SMMeals.id('Candlelight', '2026-12-15');
+  const r = ok(b.api('newMeal', { name: 'Lunch rotation 1', date: '2027-01-05', from: id, sameTables: id, saveFirst: true }));
+  assert.deepEqual(r.state.meal.sameTables, { name: 'Candlelight', date: '2026-12-15' });
+  assert.equal(r.state.meals.find(m => m.name === 'Candlelight').status, 'Saved');
+});
+
 // ---------- Two meals back to back, and the year ----------
 
 test('two meals back to back: waiter turns carry over, and the year view counts them', () => {

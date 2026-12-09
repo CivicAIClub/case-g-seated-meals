@@ -577,14 +577,18 @@ function smApiSaveToYear_(input) {
 function smApiNewMeal_(input) {
   var tabs = smReadTabs_(SM_RESULT_TABS), ev = SMRead.readEvent(tabs['Event']), meals = SMMeals.read(tabs[SMMeals.TAB]);
   var ctx = smMealsContext_(tabs), history = ctx.inHistory, cur = SMMeals.current(meals, ev);
-  var problems = SMMeals.newMealProblems(input, meals, ev, history);
-  if (problems.length) return { problems: problems };
   var curSaved = cur.status === SMMeals.SAVED || !!history[SMMeals.id(cur.name, cur.date)];
   if (tabs['SM Seating'] && !curSaved && !input.saveFirst && !input.dropCurrent) return { confirm: 'unsaved', name: cur.name };
+  // The meal in progress counts as saved for "Same tables as" when it is about to be saved.
+  var willSave = !!(tabs['SM Seating'] && !curSaved && input.saveFirst), check = {};
+  Object.keys(history).forEach(function (k) { check[k] = history[k]; });
+  if (willSave) check[SMMeals.id(cur.name, cur.date)] = { name: cur.name, date: cur.date };
+  var problems = SMMeals.newMealProblems(input, meals, ev, check);
+  if (problems.length) return { problems: problems };
 
   // The meal in progress: saved to the year first when asked, and its settings kept either way.
   cur.settings = smSnapshot_(tabs);
-  if (tabs['SM Seating'] && !curSaved && input.saveFirst) {
+  if (willSave) {
     smSaveToHistoryNow_();
     cur.status = SMMeals.SAVED;
     cur.saved = smNow_();
