@@ -222,6 +222,26 @@ Mr. Gibbs wants the dashboard in its own browser tab, with a link he can bookmar
 
 #### Task 4: Together sort leaving tables nearly empty
 
+#### Task 5: Finish and check
+
+I walked a whole year in the preview the way Mr. Gibbs would (`node scripts/walkthrough.cjs` does it again and saves the pictures): Candlelight with mixed forms, the Festival Chorus not seated, a pasted Not coming list, juniors and sophomores waiting, two hand moves, the lists and saving to the year; then a winter advisory dinner kept together by advisory; then a lunch with the same tables as that dinner. These are the calls from that walk.
+
+- **(check)** Festival Chorus faculty are seated at every new meal whose name doesn't contain "Candlelight", even when it copies Candlelight's settings, and the New meal message says so ("Festival Chorus faculty are seated: they eat early only at Candlelight."). Before, the winter dinner quietly left 9 faculty out because it copied Candlelight's switch. A meal named Candlelight keeps whatever it copies. The switch is still on Set up for any meal that needs it the other way.
+- **(check)** A lunch with "Same tables as" now says so where he looks: a note on Set up ("Everyone who was at ... keeps their table"), the three rules against repeat tables shown as "Off for this meal" on Set up, "Same tables as ..." on Seating's summary line, and in the year list in place of the sort. Nothing about how it works changed.
+- **(check)** On a same-tables lunch that follows a meal kept together by advisory, Seating can show warnings that are expected: tables between 8 and 10 people (the groups' tables are kept), and a table without a waiter or assistant when nobody at it is from the forms that wait this time (the message says so). A student with no email can't be followed from meal to meal, so they are seated fresh and can land away from their group, which Rule 5 then names. He can fix these by hand or let more forms wait.
+- **(check)** Only one message box shows at a time; a new one replaces the last (and its Undo). Before, they piled up during a quick run of moves.
+- Times read as "Wed, Dec 9 at 2:05 PM" everywhere (Sorted ..., Made ..., saved ...), not "2026-12-09 14:05".
+- **(check)** The room map marks a table with a dot for a check only when the check names 6 tables or fewer. A check that names most of the room (like "Tables evenly filled" after a Together sort) stays in the Checks list only, so the dots still point at something.
+- The Checks card counts only the checks that ran ("All 18 checks"). Rules that are off or don't apply to this kind of meal are summed up in one line under the list instead of showing as "Not checked" rows.
+- **(check)** Share has one main button at a time: Make the lists, then Open (until the meal is saved), then Start the next meal once it's saved with current lists. Update the lists becomes the main button only when the seating changed after the lists were made.
+- The New meal box says how many people are on Not coming for every meal (a row with a blank Meal), since they stay off the new meal too.
+- The seating note on Seating's empty screen is labeled "Note (optional)" and says it is kept with the sort in the spreadsheet's log, instead of naming the log tab.
+- Information notes (like the same-tables note) use the accent color. Green, amber and red are only for check results, as the design rules say.
+- Shared pieces moved out of the screens: all of tasks 2 and 3's styles are in `styles.css` (no screen has its own style tag now), and the name-suggestion box (type a name, pick with the arrow keys and Enter) is one component, `SM.ui.combobox` with `SM.ui.options`, used by People's "Add one person" and Seating's "Find a person". `SM.when` (readable times) and `SM.suggest` (name matching) are in `app.js`.
+- Design rules pass: every font size is 12, 13, 14, 16, 20 or 28 (the table counts on the room map were 10 and are now 12), weights 400, 500 and 600, spacing on the 4 px grid (apart from 1 or 2 px nudges that line a dot or box up with its text), transitions 150 ms and none with reduced motion. Text that was too light (the row letters, a table that isn't set, the drag handles) is now the darker gray, 5.3:1 on the page.
+- Sort through `SM_api` on practice data takes about 0.1 s in Node, Mixed or Together. `tests/speed.test.cjs` fails if either takes 5 seconds. In Apps Script it will be slower, mostly reading and writing the tabs, and the page shows its loading state meanwhile; this can't be timed from here.
+- **(check)** `docs/screens/` now holds only the final pictures from the walkthrough, numbered in the order he'd see them (01 to 17), at 1440 by 900 (the phone at 390 wide). The earlier 1-, 2- and 3- pictures showed screens that have since changed, so they were removed; they are still in the Git history. `docs/how-to.md` uses these pictures.
+
 ## Done checklist
 
 - [x] npm test passes locally, and every test file in the spec exists.
