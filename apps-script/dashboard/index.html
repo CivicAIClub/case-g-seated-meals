@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seated Meals</title>
+<!--
+  Seated Meals: the dashboard page.
+
+  The same page runs in its own browser tab (the web app's link) and in a box inside the
+  spreadsheet. It loads nothing from outside: no web addresses, no fonts, no images, no
+  libraries. The only thing it talks to is this spreadsheet's own script, through SM_api in
+  Main.gs, by way of google.script.run.
+
+  This file is the page's frame. npm run bundle replaces each "include" line with that file from
+  apps-script/dashboard/ and puts the whole page into the paste file as text:
+    styles.css      the look: colors, sizes and spacing as variables, then every component
+    app.js          the shared parts: talking to the script, saving, the top bar, the steps,
+                    and the components every view uses (buttons, cards, switches, and so on)
+    views/*.js      one file per screen. Each registers itself with SM.view().
+  Main.gs fills in the body's data- attributes: where the page runs (web or dialog) and what it
+  shows first (the app, or the access, open or link card).
+-->
+<style>
+/*! include styles.css */
+</style>
+</head>
+<body data-where="web">
+<div id="app" class="app"></div>
+<script>
+/*! include app.js */
+/*! include views/setup.js */
+/*! include views/people.js */
+/*! include views/seating.js */
+/*! include views/share.js */
+/*! include views/year.js */
+/*! include views/new-meal.js */
+SM.boot();
+</script>
+</body>
+</html>
