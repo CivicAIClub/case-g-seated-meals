@@ -16,10 +16,10 @@ const GS = fs.readdirSync(path.join(root, 'apps-script')).filter(f => f.endsWith
 const PASTE = 'paste-into-apps-script/SeatedMeals.gs';
 const WRITE_HELPERS = ['writeTab_', 'createTabOnce_', 'appendRows_', 'rewriteHistory_', 'setEventValue_', 'setSettings_', 'writePracticeTabs_', 'makeRoom_'];
 // Write helpers that tasks 2 and 3 of the web dashboard add, in their own sections of Main.gs.
-// Each refuses every tab but its own: Not attending and Locked seats rows (task 2), SM Meals and
-// the lists file's four shared tabs (task 3).
+// Each refuses every tab but its own: Not attending and Locked seats rows (task 2), SM Meals, the
+// lists file's four shared tabs, and removing the last meal's SM tabs when a new meal starts (task 3).
 const TASK2_WRITE_HELPERS = ['addPeopleRows_', 'removePeopleRows_'];
-const TASK3_WRITE_HELPERS = ['writeMealsTab_', 'writeListsFile_'];
+const TASK3_WRITE_HELPERS = ['writeMealsTab_', 'writeListsFile_', 'clearMealTabs_'];
 const ALL_WRITE_HELPERS = WRITE_HELPERS.concat(TASK2_WRITE_HELPERS, TASK3_WRITE_HELPERS);
 // Where in Main.gs each Apps Script service may be used. Anywhere else is a test failure.
 const ONLY_IN = [

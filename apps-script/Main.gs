@@ -194,6 +194,7 @@ function smSort_(newShuffle) {
 // log. The menu and the dashboard both end here, inside the lock.
 function smSortNow_(who, newShuffle) {
   var tabs = smReadTabs_(), model = SMRead.readWorkbook(tabs);
+  smSameTables_(model);
   if (newShuffle) {
     model.event.seed = model.event.seed + 1;
     setEventValue_('Seed', model.event.seed);
@@ -208,6 +209,7 @@ function smSortNow_(who, newShuffle) {
 
 function smCheckAgain_() {
   var tabs = smReadTabs_(), model = SMRead.readWorkbook(tabs), seating = SMRead.readSeating(tabs['SM Seating']);
+  smSameTables_(model);
   var result = SMSeat.checkAgain(model, seating), out = SMOutput.allTabs(model, result, false);
   SMOutput.TAB_ORDER.forEach(function (name) { if (out[name]) writeTab_(name, out[name]); });
   return SMOutput.checkMessage(result);
@@ -481,8 +483,154 @@ SM_ACTIONS.letGo = { write: true, run: function (input) {
 // ======== End of Task 2 ========
 
 // ======== Task 3: lists, the year, and moving between meals ========
-// Handlers for Make the lists, Save this meal to the year, New meal and the year view go here,
-// each added as SM_ACTIONS.name = { write: true or false, run: function (input) { ... } }.
+// The meals of the year live in SM Meals (core/meals.js), one row per meal. The meal in progress
+// is the one in the Event tab. Its lists file is a separate spreadsheet (core/lists.js), made and
+// updated by writeListsFile_. Saving to the year is Save this event to history plus the meal's
+// SM Meals row. A new meal gets its settings from a past meal or the usual defaults, and can keep
+// everyone at their table from a past meal ("Same tables as", for lunch rotations).
+
+SM_RESULT_TABS.push(SMMeals.TAB);
+SM_ACTIONS.makeLists = { write: true, run: smApiMakeLists_ };
+SM_ACTIONS.saveToYear = { write: true, run: smApiSaveToYear_ };
+SM_ACTIONS.newMeal = { write: true, run: smApiNewMeal_ };
+SM_ACTIONS.year = { write: false, run: smApiYear_ };
+SM_ACTIONS.printList = { write: false, run: smApiPrintList_ };
+// Every answer says which meal is in progress, its lists file and status, and the other meals.
+SM_STATE_PARTS.push(function (tabs, state) {
+  var ev = SMRead.readEvent(tabs['Event'] || SMRead.setupDefaults()['Event']), v = SMMeals.view(SMMeals.read(tabs[SMMeals.TAB]), ev, smMealsContext_(tabs));
+  state.meal = v.meal;
+  state.meals = v.meals;
+});
+
+function smToday_() { return smNow_().slice(0, 10); }
+// What SMMeals.view needs besides the meals: the history's meals, SM Seating's fingerprint, today.
+function smMealsContext_(tabs) {
+  var ev = SMRead.readEvent(tabs['Event'] || SMRead.setupDefaults()['Event']);
+  var history = SMMeals.historyMeals({ seatingHistory: SMRead.readSeatingHistory(tabs['Seating history'], ev), waiterHistory: SMRead.readWaiterHistory(tabs['Waiter history'], ev) });
+  return { inHistory: history, seatingKey: SMMeals.fingerprint(tabs['SM Seating']), today: smToday_() };
+}
+// The meals in SM Meals.
+function smReadMeals_() {
+  var s = smBook_().getSheetByName(SMMeals.TAB);
+  return SMMeals.read(s && s.getLastRow() > 0 ? s.getDataRange().getValues() : null);
+}
+// For a "Same tables as" meal: everyone keeps their table from that meal, in memory, for this
+// Sort or Check again. Does nothing for any other meal.
+function smSameTables_(model) {
+  var meal = SMMeals.current(smReadMeals_(), model.event);
+  if (meal.sameTables) SMMeals.applySameTables(model, meal.sameTables);
+}
+// The settings snapshot for the meal in progress, from the tabs as they are now.
+function smSnapshot_(tabs) { return SMMeals.snapshot(SMPanel.state(tabs)); }
+// The working list and its checks, with every hand change, as the shared tabs would show them.
+function smCurrentLists_(tabs) {
+  if (!tabs['SM Seating']) throw new Error('Nobody is seated yet. Sort first, then make the lists.');
+  var model = SMRead.readWorkbook(tabs);
+  smSameTables_(model);
+  var result = SMSeat.checkAgain(model, SMRead.readSeating(tabs['SM Seating']));
+  return { model: model, out: SMOutput.allTabs(model, result, false) };
+}
+
+// Make the lists (or update them): writes the four shared lists into the meal's lists file, made
+// the first time in the signed-in person's Drive. Saves the settings the page sent first.
+function smApiMakeLists_(input) {
+  if (input.settings) { var saved = smDashSave_(input.settings); if (saved.problems.length) return { problems: saved.problems }; }
+  var tabs = smReadTabs_(SM_RESULT_TABS), now = smCurrentLists_(tabs), ev = now.model.event;
+  var meals = SMMeals.read(tabs[SMMeals.TAB]), meal = SMMeals.current(meals, ev);
+  var file = writeListsFile_(meal.listsId, SMMeals.fileName(ev.name, ev.date), SMLists.tabs(now.out));
+  meal.listsId = file.id;
+  meal.listsUrl = file.url;
+  meal.listsMade = smNow_();
+  meal.listsBy = smUserEmail_() || 'Someone signed in';
+  meal.seatingKey = SMMeals.fingerprint(tabs['SM Seating']);
+  if (meal.status !== SMMeals.SAVED) meal.status = SMMeals.LISTS;
+  meal.settings = smSnapshot_(tabs);
+  writeMealsTab_(SMMeals.rows(SMMeals.put(meals, meal)));
+  var message = (file.created ? 'Made the lists: ' : 'Updated the lists: ') + file.name + '.';
+  if (file.lost) message += ' The earlier lists file couldn\'t be opened with this account, so this is a new file. Share it again.';
+  return { message: message, lists: { id: file.id, url: file.url, name: file.name, created: file.created } };
+}
+
+// Save this meal to the year: its seats and waiters go into the history tabs (replacing its own
+// earlier rows), and its SM Meals row says Saved. The first call only asks: the answer is
+// { confirm: 'saveToYear', early, replace } and the page sends it again with confirmed: true.
+function smApiSaveToYear_(input) {
+  var tabs = smReadTabs_(SM_RESULT_TABS), ev = SMRead.readEvent(tabs['Event']);
+  if (!tabs['SM Seating']) return { stopped: 'Nobody is seated yet. Sort first, then save the meal to the year.' };
+  if (!input.confirmed) return { confirm: 'saveToYear', early: smToday_() < ev.date, replace: smHistoryHas_(ev.name, ev.date), today: smToday_() };
+  var counts = smSaveToHistoryNow_().match(/\d+/g) || [0, 0];
+  var meals = SMMeals.read(tabs[SMMeals.TAB]), meal = SMMeals.current(meals, ev);
+  meal.status = SMMeals.SAVED;
+  meal.saved = smNow_();
+  meal.settings = smSnapshot_(tabs);
+  writeMealsTab_(SMMeals.rows(SMMeals.put(meals, meal)));
+  return { message: 'Saved ' + ev.name + ' to the year: ' + counts[0] + ' seats and ' + counts[1] + ' waiters and assistants. The next meal\'s Sort counts them.' };
+}
+
+// New meal: { name, date, from, sameTables, saveFirst, dropCurrent }. from is the meal whose
+// settings to start from ('' for the usual defaults), sameTables the meal whose tables everyone
+// keeps ('' for none). When the meal in progress has a seating that isn't saved to the year, the
+// page says whether to save it first or leave it out; without either, the answer is
+// { confirm: 'unsaved' }. Then Event, Rules and Tables get the new meal's settings, the last
+// meal's SM tabs are removed (its seating is in history, and its lists are in their own file),
+// and SM Meals gets the new meal, in progress.
+function smApiNewMeal_(input) {
+  var tabs = smReadTabs_(SM_RESULT_TABS), ev = SMRead.readEvent(tabs['Event']), meals = SMMeals.read(tabs[SMMeals.TAB]);
+  var ctx = smMealsContext_(tabs), history = ctx.inHistory, cur = SMMeals.current(meals, ev);
+  var problems = SMMeals.newMealProblems(input, meals, ev, history);
+  if (problems.length) return { problems: problems };
+  var curSaved = cur.status === SMMeals.SAVED || !!history[SMMeals.id(cur.name, cur.date)];
+  if (tabs['SM Seating'] && !curSaved && !input.saveFirst && !input.dropCurrent) return { confirm: 'unsaved', name: cur.name };
+
+  // The meal in progress: saved to the year first when asked, and its settings kept either way.
+  cur.settings = smSnapshot_(tabs);
+  if (tabs['SM Seating'] && !curSaved && input.saveFirst) {
+    smSaveToHistoryNow_();
+    cur.status = SMMeals.SAVED;
+    cur.saved = smNow_();
+    history[SMMeals.id(cur.name, cur.date)] = { name: cur.name, date: cur.date };
+  }
+  cur.now = false;
+  meals = SMMeals.put(meals, cur);
+
+  // The new meal's settings: a past meal's (this one included), or the usual defaults.
+  var name = SMRead.text(input.name), date = SMRead.text(input.date), snap;
+  if (input.from) {
+    var from = input.from === SMMeals.id(ev.name, ev.date) ? cur : SMMeals.byId(input.from, meals, history);
+    snap = from && from.settings;
+  } else {
+    var d = SMRead.setupDefaults(), defaults = {};
+    Object.keys(tabs).forEach(function (k) { defaults[k] = tabs[k]; });
+    defaults['Event'] = d['Event']; defaults['Rules'] = d['Rules']; defaults['Tables'] = d['Tables'];
+    snap = SMMeals.snapshot(SMPanel.state(defaults));
+  }
+  if (!snap) return { problems: ['The meal to copy settings from has no saved settings. Pick another, or the usual settings.'] };
+  var settings = SMMeals.restore(snap, name, date, SMPanel.state(tabs).tables);
+  var e = SMPanel.edits(tabs, settings);
+  if (e.problems.length) return { problems: e.problems };
+  SM_SETTINGS_TABS.forEach(function (tab) { setSettings_(tab, e.tabs[tab]); });
+  clearMealTabs_();
+
+  var same = input.sameTables ? SMMeals.byId(input.sameTables, meals, history) : null;
+  var meal = SMMeals.current(meals.filter(function (m) { return !m.now; }), { name: name, date: date });
+  meal.status = meal.status === SMMeals.SAVED ? SMMeals.PLANNING : meal.status;
+  meal.sameTables = same ? { name: same.name, date: same.date } : null;
+  meal.settings = settings;
+  writeMealsTab_(SMMeals.rows(SMMeals.put(meals, meal)));
+  return { message: 'Started ' + name + '.' + (same ? ' Everyone coming keeps their table from ' + same.name + '; Sort picks the waiters again.' : ''), started: true };
+}
+
+// The year view: every meal, waiter fairness by form, and where the data comes from.
+function smApiYear_() {
+  var tabs = smReadTabs_(SM_RESULT_TABS), ev = SMRead.readEvent(tabs['Event']), model = null;
+  try { model = SMRead.readWorkbook(tabs); } catch (e) { model = null; }
+  return { year: SMMeals.year(SMMeals.read(tabs[SMMeals.TAB]), ev, model, smMealsContext_(tabs)) };
+}
+// The By table list, as blocks, for the page's Print button.
+function smApiPrintList_() {
+  var now = smCurrentLists_(smReadTabs_(SM_RESULT_TABS)), ev = now.model.event;
+  return { print: { title: ev.name, date: ev.date, tables: SMLists.printBlocks(now.out['SM By table']) } };
+}
 // ======== End of Task 3 ========
 
 // ---------- History ----------
@@ -708,8 +856,61 @@ function removePeopleRows_(name, rowNumbers) {
 // ======== End of Task 2 write helpers ========
 
 // ======== Task 3 write helpers: SM Meals and the lists file ========
-// writeMealsTab_(rows) (only SM Meals) and writeListsFile_(fileId, name, tabs) go here.
-// writeListsFile_ is the only code that may call SpreadsheetApp.openById (besides smBook_) or
-// SpreadsheetApp.create, and it refuses any tab but the four shared ones. tests/safety.test.cjs
-// already allows these two names.
+
+// Rewrites SM Meals, the program's own list of the year's meals. Every cell is plain text, so
+// Sheets never turns a date or a file ID into something else.
+function writeMealsTab_(rows) {
+  if (!rows.length || rows[0].join('|') !== SMMeals.HEADERS.join('|')) throw new Error('writeMealsTab_ only writes SM Meals, with its own columns.');
+  var ss = smBook_(), s = ss.getSheetByName(SMMeals.TAB) || ss.insertSheet(SMMeals.TAB), grid = SMOutput.grid(rows);
+  s.clearContents();
+  makeRoom_(s, grid.length, grid[0].length);
+  var range = s.getRange(1, 1, grid.length, grid[0].length);
+  range.setNumberFormat('@');
+  range.setValues(grid);
+  s.getRangeList(['A1:' + SMOutput.columnLetter(grid[0].length) + '1']).setFontWeight('bold');
+  s.setFrozenRows(1);
+}
+
+// Makes the meal's lists file, or updates it when fileId opens. Writes only the four shared
+// lists (By first name, By form, By table, Faculty) and refuses anything else, removes the empty
+// tab a new spreadsheet starts with, and makes each list ready to print: bold header and table
+// or form rows, frozen header, column widths and light banding. The file is the signed-in
+// person's, in their Drive, shared with nobody: sharing is their own step in Google's Share box.
+// Returns { id, url, name, created, lost } (lost: fileId was given but couldn't be opened).
+function writeListsFile_(fileId, name, lists) {
+  var problems = SMLists.problems(lists);
+  if (problems.length) throw new Error('writeListsFile_ only writes the four shared lists. ' + problems.join(' '));
+  var book = null, created = false, lost = false;
+  if (fileId) { try { book = SpreadsheetApp.openById(fileId); } catch (e) { book = null; lost = true; } }
+  if (!book) { book = SpreadsheetApp.create(name); created = true; }
+  else if (book.getName() !== name) book.rename(name);
+  SMLists.TAB_NAMES.forEach(function (tabName) {
+    var tab = lists[tabName], s = book.getSheetByName(tabName) || book.insertSheet(tabName), grid = SMOutput.grid(tab.rows);
+    s.getRange(1, 1, s.getMaxRows(), s.getMaxColumns()).getBandings().forEach(function (b) { b.remove(); });
+    s.clear();
+    makeRoom_(s, grid.length, grid[0].length);
+    s.getRange(1, 1, grid.length, grid[0].length).setValues(grid);
+    s.getRange(1, 1, grid.length, grid[0].length).applyRowBanding();
+    var bold = tab.bold.map(function (r) { return 'A' + r + ':' + SMOutput.columnLetter(grid[0].length) + r; });
+    s.getRangeList(bold).setFontWeight('bold');
+    s.setFrozenRows(1);
+    tab.widths.forEach(function (w, i) { s.setColumnWidth(i + 1, w); });
+  });
+  book.getSheets().forEach(function (s) {
+    if (SMLists.TAB_NAMES.indexOf(s.getName()) < 0 && s.getLastRow() === 0) book.deleteSheet(s);
+  });
+  return { id: book.getId(), url: book.getUrl(), name: book.getName(), created: created, lost: lost };
+}
+
+// Removes the last meal's SM tabs (SM Seating, the four shared tabs, SM Check, SM Needs you)
+// when a new meal starts, after the person chose to save that meal to the year or leave it out.
+// Its seating is in history when saved, and its lists are in their own file.
+function clearMealTabs_() {
+  var ss = smBook_();
+  SMOutput.TAB_ORDER.forEach(function (name) {
+    if (name.indexOf('SM ') !== 0) throw new Error('clearMealTabs_ only removes SM tabs, not "' + name + '".');
+    var s = ss.getSheetByName(name);
+    if (s) ss.deleteSheet(s);
+  });
+}
 // ======== End of Task 3 write helpers ========
