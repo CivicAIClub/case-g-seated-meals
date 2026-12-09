@@ -120,10 +120,13 @@ var SMMeals = (function () {
     };
   }
   // A snapshot made ready for a new meal: its name and date, and only tables that exist now.
+  // Festival Chorus faculty eat early only at Candlelight, so any other meal seats them, even
+  // when it starts from Candlelight's settings (where they aren't seated).
   function restore(snap, name, date, tables) {
     var s = JSON.parse(JSON.stringify(snap));
     s.event.name = text(name);
     s.event.date = text(date);
+    if (!isCandlelight(s.event.name)) s.event.seatChorus = true;
     if (tables) {
       var was = {};
       s.tables.forEach(function (t) { was[t.num] = t.inUse; });
@@ -131,6 +134,7 @@ var SMMeals = (function () {
     }
     return s;
   }
+  function isCandlelight(name) { return /candle\s*light/i.test(String(name || '')); }
   // One line about a snapshot, for the year view: "Mixed forms · 46 tables · 10 seats".
   function describe(snap) {
     if (!snap || !snap.event) return '';
@@ -264,6 +268,8 @@ var SMMeals = (function () {
     out.meals.forEach(function (m) {
       var row = settings[m.id];
       m.about = row && row.settings ? describe(row.settings) : '';
+      // A lunch rotation keeps everyone's table, so how its tables are built doesn't apply.
+      if (m.about && row.sameTables) m.about = 'Same tables as ' + row.sameTables.name + ' · ' + m.about.split(' · ').slice(1).join(' · ');
       m.savedAt = row ? row.saved : '';
       m.listsAt = row ? row.listsMade : '';
       m.listsBy = row ? row.listsBy : '';
@@ -302,7 +308,7 @@ var SMMeals = (function () {
 
   return {
     TAB: TAB, HEADERS: HEADERS, PLANNING: PLANNING, LISTS: LISTS, SAVED: SAVED, SAME_TABLE_RULES: SAME_TABLE_RULES,
-    id: id, read: read, rows: rows, current: current, put: put, snapshot: snapshot, restore: restore, describe: describe, fingerprint: fingerprint,
+    id: id, read: read, rows: rows, current: current, put: put, snapshot: snapshot, restore: restore, isCandlelight: isCandlelight, describe: describe, fingerprint: fingerprint,
     historyMeals: historyMeals, view: view, fileName: fileName, newMealProblems: newMealProblems, byId: byId, applySameTables: applySameTables, year: year
   };
 }());

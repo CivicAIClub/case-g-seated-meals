@@ -621,7 +621,8 @@ function smApiNewMeal_(input) {
   meal.sameTables = same ? { name: same.name, date: same.date } : null;
   meal.settings = settings;
   writeMealsTab_(SMMeals.rows(SMMeals.put(meals, meal)));
-  return { message: 'Started ' + name + '.' + (same ? ' Everyone coming keeps their table from ' + same.name + '; Sort picks the waiters again.' : ''), started: true };
+  var chorus = settings.event.seatChorus && !snap.event.seatChorus ? ' Festival Chorus faculty are seated: they eat early only at Candlelight.' : '';
+  return { message: 'Started ' + name + '.' + (same ? ' Everyone coming keeps their table from ' + same.name + '; Sort picks the waiters again.' : '') + chorus, started: true };
 }
 
 // The year view: every meal, waiter fairness by form, and where the data comes from.
