@@ -155,12 +155,43 @@ The real form had 73 answers by Dec 8. Of about 96 colleagues named, 30 were a s
 - Names separated by periods ("Avery Testwood. Blake Samplefield.Casey Mockstone") are read one by one. A period after a title or an initial ("Dr. Testwood", "J. Testwood", "St. Laurent") does not split, and a leading title (Mr, Mrs, Ms, Mx, Dr) is dropped before matching.
 - **(check)** An answer that says the person won't be at the dinner ("will not be attending dinner.", "on paternity leave this week", "I will not be on campus" under Other) gets its own SM Needs you row: "If they are not coming to this dinner, add them to Not attending." The tool does not leave them out by itself, because the form is answered once for the year and "this week" may not mean this dinner. An empty seat is a smaller problem than a faculty member with none.
 
+### The dashboard with its own link (Dec 9)
+
+Mr. Gibbs wants the dashboard in its own browser tab, with a link he can bookmark, and the tool to handle more than one meal a year. The plan for this round (in the club's notes) splits it into tasks; each task writes its calls under its own heading below. "How it works" in the plan is decided; these are the calls made while building it.
+
+#### Task 1: Foundation
+
+- **(check)** `@OnlyCurrentDoc` came off. The web app has no open spreadsheet, so it opens the main one with `SpreadsheetApp.openById`, and task 3's lists files need `SpreadsheetApp.create`. Both need the full Sheets permission. Google's permission screen now asks to "See, edit, create, and delete all your Google Sheets spreadsheets", plus showing content inside Google apps and seeing the signed-in email. The README says why. The safety test keeps the code narrow instead: `openById` only in `smBook_` and `writeListsFile_`, `create` only in `writeListsFile_`.
+- **(check)** The web app is deployed with Execute as "User accessing the web app" and Who has access "Anyone within" the school. Each person uses their own Google permissions, so someone who can't open the spreadsheet sees only the access page: the account they are signed in with, and "Ask Mr. Gibbs to share it with you, with edit access, then reload this page." Someone with view access can open the page; a save should come back with "can open the spreadsheet but can't change it. Ask Mr. Gibbs for edit access." (not yet tried in a real spreadsheet). Each person sees Google's permission screen the first time.
+- The spreadsheet's ID is the only Script Property the program keeps (`SM_SPREADSHEET_ID`). Every menu item saves it, and only writes it when it changed. Script Properties are shared by everyone who runs the script, so the ID saved from Mr. Gibbs's menu works for everyone's link. The safety test allows `PropertiesService` only in `smBook_` and `smRememberBook_`, and only with that key.
+- Before anyone has run a menu item, the link says: "This dashboard isn't connected to a spreadsheet yet. Open the Seated Meals spreadsheet and choose Seated Meals > Get the dashboard link."
+- **(check)** "Get the dashboard link" shows the link from `ScriptApp.getService().getUrl()`. Google's documentation and forum reports say this can give the wrong link in some setups (a test deployment, or an older deployment). The README says to copy the link from Deploy > Manage deployments if the menu's link doesn't open. Before the web app is deployed, the menu item explains the one-time setup instead.
+- "Open dashboard" can't open a new browser tab by itself: browsers only open a tab after a click inside the page. When the web app exists, it shows a small box with "Open in a new tab" and "Use it here instead". Without the web app it opens the page in the box, as before (now 1080 by 680).
+- `SM_api(action, json)` replaces the five `SM_dash` functions. Its actions are a table, `SM_ACTIONS`: load, saveSettings, sort, shuffle, checkAgain and showTab. An action it doesn't have, or input it can't read, gets a plain "stopped" answer, never an error. Every answer carries the whole state.
+- **(check)** The lock (`LockService.getScriptLock()`) goes around every write, from the page and from the menu: saving settings, Sort, Sort again, Check again, making practice data, and both history items. A second person waits up to 10 seconds, then gets "Someone else is sorting right now. Try again in a minute." whatever they were doing, because that is almost always what holds the lock. Loading the page doesn't take the lock, unless it first has to create a missing setup tab. The menu asks its questions first and takes the lock after, so a box waiting for an answer never holds it.
+- **(check)** SM Run log's "Who and why" now starts with the signed-in email: "email · note" from the page (the note is optional) and "email · answer" from the menu, which still asks who and why. If Google doesn't give the email (it doesn't for some accounts outside the school's domain), the row says "Someone signed in (Google didn't say who)".
+- **(check)** The multi-account card: when a call fails with PERMISSION_DENIED, "Authorization is required" or the storage error, the page replaces itself with one card: open this link in a Chrome window or profile signed in to the school account only, or in an Incognito window, with what Google said underneath and a Try again button. When a call gets no answer in 45 seconds, the page says so and offers Reload, so it never just hangs.
+- The page's source is split into `apps-script/dashboard/` (index.html, styles.css, app.js, and views/ with one file per screen). index.html lists the files with `/*! include file */` lines, and `npm run bundle` joins them into the paste file as `SM_DASHBOARD_HTML`, so there is still one file to paste. `apps-script/Dashboard.html` is gone, and with it the "HTML file named Dashboard" option for a project pasted file by file: the paste file is the only way now.
+- The build adds any new file in `core/` on its own, after the six it already knew, in alphabetical order (`core/moves.js` becomes `Moves.gs`). Tasks 2 and 3 can add core files without editing the build or the test loader.
+- The page never uses `google.script.host` (there is no host in its own tab) and has no forms. In the box inside the spreadsheet, a link to a tab is a button that switches the spreadsheet to that tab; in its own tab, it's a link to the spreadsheet at that tab.
+- `npm run preview` serves the page on 127.0.0.1 with a stand-in for `google.script.run` that sends each call to `SM_api` in the paste file, loaded into the fake spreadsheet with fresh practice data. It is plain Node with no packages. The stand-in, the kit page and the screenshot script live only in `scripts/`, and a test checks that none of them is in the paste file.
+- Screenshots use Playwright, which this environment has installed. It is not in package.json: `scripts/screens.cjs` says how to get it if it's missing.
+- The look: one accent color (`--accent`, a calm blue) so it can switch to school colors later, four muted form colors, red, amber and green only for checks, and the system font. The tokens are at the top of `styles.css`.
+- The meal switcher in the top bar shows the current meal (name and date from Event), with New meal and The year in its menu. Until task 3, New meal says it is coming, and The year and Share are empty screens.
+- So tasks 2 and 3 can work at the same time: Main.gs has a "Task 2" and a "Task 3" section, each adding actions as `SM_ACTIONS.name = { write: ..., run: ... }` and anything extra for the page with `SM_STATE_PARTS.push(function (state) { ... })`. Their write helpers are already named in the safety test (`addPeopleRows_`, `removePeopleRows_` for task 2; `writeMealsTab_`, `writeListsFile_` for task 3) with stubs at the bottom of Main.gs. Each screen has its own file in `apps-script/dashboard/views/`. On a phone the page shows the meal's summary and reads the lists link from `state.meal.listsUrl`, which task 3 fills in.
+
+#### Task 2: A meal (Set up, People, Seating)
+
+#### Task 3: Lists, the year, and moving between meals
+
+#### Task 4: Together sort leaving tables nearly empty
+
 ## Done checklist
 
 - [x] npm test passes locally, and every test file in the spec exists.
 - [x] npm run demo runs the whole flow on practice data with no errors; every SM Check failure is planted, every warning planted or explained.
 - [x] Sorting the practice data twice with the same Seed gives identical SM tabs (apart from the run log time).
-- [x] paste-into-apps-script/SeatedMeals.gs is up to date and starts with /** @OnlyCurrentDoc */.
+- [x] paste-into-apps-script/SeatedMeals.gs is up to date and starts with /** @OnlyCurrentDoc */. (It came off on Dec 9 for the dashboard's own link; see above.)
 - [x] The four shared tabs show only names, form, table, role and guests.
 - [x] No real names, emails, links or spreadsheet IDs anywhere in the branch. Practice emails end in @example.org.
 - [x] No TODO, FIXME or placeholder logic in core/ or apps-script/.

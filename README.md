@@ -29,26 +29,37 @@ Google Sheets and Apps Script (plain JavaScript), pasted into the working spread
 
 ### The dashboard
 
-**Seated Meals > Open dashboard** opens one page beside the spreadsheet with this dinner's choices and the result of the last Sort. It is the easy way to run the tool; every menu item below still works on its own.
+The dashboard is one page with this dinner's choices and the result of the last Sort. It is the easy way to run the tool; every menu item below still works on its own. It opens two ways:
+
+- **Its own link** (a web app from the same script). **Seated Meals > Get the dashboard link** shows the link to bookmark or send. It opens in a normal browser tab, signed in with a school Google account, without opening the spreadsheet first. Each person acts with their own Google permissions, so only people who can edit the Seated Meals spreadsheet see anything. Anyone else gets a short page that says which account they are signed in with and to ask Mr. Gibbs for access.
+- **Inside the spreadsheet.** **Seated Meals > Open dashboard** offers to open the link in a new tab, or to use the page right there in a box. Before the web app is set up, it opens in the box.
+
+Two people can have it open at once. Writing takes turns: if someone else is sorting, the page says "Someone else is sorting right now. Try again in a minute." SM Run log records the signed-in person's email, with an optional note.
 
 - **How tables are built.** Mix everyone, or keep groups together by advisory, sport, form, boarding or day, or gender (whichever columns Students has).
 - **At each table.** Seats, faculty to aim for, waiters and assistant waiters, and which forms they come from.
 - **Faculty.** Whether faculty bringing family get their own table, whether the Festival Chorus is seated, and whether faculty who didn't answer the form are seated.
 - **Rules, most important first.** Tick a rule on or off, change its number, and drag it up or down (or use its arrows) to change its rank. A rule the chosen sort doesn't use is greyed, with the reason.
 - **The room.** The five rows of tables. Click a table to set it or take it out for this dinner. After a Sort, each table is colored (seated, or one to look at) and a click lists who sits there, with the waiter and assistant.
-- **Sort, Shuffle again, Check my edits.** The same Sort, Sort again with a new shuffle and Check again as the menu. Type your name and why first (it goes in SM Run log). A Sort that would replace an existing seating asks first. The result shows on the page: how many were seated, every check, and what needs a person, with links that open the full tabs.
+- **Sort, Shuffle, Check again.** The same Sort, Sort again with a new shuffle and Check again as the menu, with an optional note for SM Run log. A Sort that would replace an existing seating asks first. The result shows on the page: how many were seated, every check, and what needs a person, with links that open the full tabs.
 
 The page is drawn from the Event, Rules and Tables tabs and saves into them, so the page and the tabs always agree. Someone who would rather type into the tabs still can, and the page shows what they typed the next time it opens. Saving changes only the cells for what was picked; notes, extra rows and the other tabs are left alone. Lists of people (Not attending, Locked seats) stay in their tabs, and the page has links to them.
 
-In a spreadsheet whose script was approved before the dashboard existed, Google asks for permission once more the first time it runs, because the script now shows a page inside the spreadsheet. The page loads nothing from the internet and talks only to this spreadsheet's own script.
+The page loads nothing from the internet and talks only to this spreadsheet's own script.
 
-**If the dashboard opens with "a server error occurred while reading from storage. Error code PERMISSION_DENIED":** the browser is signed in to more than one Google account, and the school account isn't the first one. This is a long-standing Google limit on pages shown by a spreadsheet's script, and nothing in the script can change it. Open the spreadsheet in a browser window signed in to the school account only (a separate Chrome profile, or an incognito window). The menu items and the tabs are not affected, so Sort, Check again and typing into Event and Rules work either way.
+**Setting up the link (once).** In the spreadsheet: Extensions > Apps Script > Deploy > New deployment > Select type: Web app. Execute as: **User accessing the web app**. Who has access: **Anyone within** the school. Deploy, then choose Seated Meals > Get the dashboard link in the spreadsheet (that also tells the web app which spreadsheet to open). After pasting a new version of the script, Deploy > Manage deployments > Edit > Version: New version > Deploy, so the link runs the new code; the link itself stays the same. If the link the menu shows doesn't open, copy the Web app URL from Deploy > Manage deployments instead.
+
+**Permissions.** The script no longer has `@OnlyCurrentDoc`. That line limits a script to the spreadsheet it is in, but the web app has no open spreadsheet: it opens the Seated Meals spreadsheet by its ID, and making the lists for a meal creates a separate spreadsheet. So the first time each person runs the new version, Google's permission screen asks for more than before, roughly: "See, edit, create, and delete all your Google Sheets spreadsheets", "Display and run third-party web content in prompts and sidebars inside Google applications", and "See your primary Google Account email address" (for SM Run log). Google words it this broadly because it can't name one file in advance. The script itself only opens the spreadsheet whose ID it saved and the lists files it makes, and the safety test checks that in the code.
+
+**If the dashboard says to open it in a window signed in to your school account only** (Google's message is "a server error occurred while reading from storage. Error code PERMISSION_DENIED" or "Authorization is required"): the browser is signed in to more than one Google account, and the school account isn't the first one. This is a long-standing Google limit on pages served by Apps Script, and nothing in the script can change it. Open the link in a Chrome window or profile signed in to the school account only, or in an Incognito window. The menu items and the tabs are not affected, so Sort, Check again and typing into Event and Rules work either way.
 
 ### The menu
 
 Everything is under the **Seated Meals** menu in the spreadsheet. Each menu item first creates any missing setup tab (Event, Rules, Tables, Not attending, Locked seats, Seating history, Waiter history) with its defaults; it never overwrites one that exists. Every message says what happened and what to do next.
 
-**Sort.** Reads Students, Faculty, Faculty list, the setup tabs and the history tabs. If SM Seating exists it first asks whether to replace it (rows in Locked seats stay put), then asks who is running it and why, for SM Run log; Cancel changes nothing. Then: who's coming (the current season's students minus Not attending, and the faculty who answered Yes and aren't in the Festival Chorus), locked seats, the faculty (anyone bringing family first, each the only faculty at their table, then new faculty each with a mentor, then colleagues who asked for each other, then everyone else, close to Adults per table at every table), the students (Mixed deals each form across the tables; Together keeps a group at the same tables), better seats (swaps that improve the rules by rank), and waiters. It writes SM Seating, the four shared tabs, SM Check and SM Needs you, and adds a row to SM Run log. Ties are broken by a fixed shuffle from the Seed, never by the alphabet.
+**Open dashboard** and **Get the dashboard link.** See The dashboard, above. Every menu item also saves this spreadsheet's ID (the only thing the script keeps in Script Properties), so the dashboard's own link knows which spreadsheet to open.
+
+**Sort.** Reads Students, Faculty, Faculty list, the setup tabs and the history tabs. If SM Seating exists it first asks whether to replace it (rows in Locked seats stay put), then asks who is running it and why, for SM Run log (which also records the signed-in email); Cancel changes nothing. Then: who's coming (the current season's students minus Not attending, and the faculty who answered Yes and aren't in the Festival Chorus), locked seats, the faculty (anyone bringing family first, each the only faculty at their table, then new faculty each with a mentor, then colleagues who asked for each other, then everyone else, close to Adults per table at every table), the students (Mixed deals each form across the tables; Together keeps a group at the same tables), better seats (swaps that improve the rules by rank), and waiters. It writes SM Seating, the four shared tabs, SM Check and SM Needs you, and adds a row to SM Run log. Ties are broken by a fixed shuffle from the Seed, never by the alphabet.
 
 **Sort again with a new shuffle.** Adds 1 to the Seed in Event and runs Sort with the same two questions. This is how to get a different arrangement under the same rules.
 
@@ -116,9 +127,9 @@ The first draft of the form (questions "Your name", "Will you attend this seated
 1. Create a blank Google Sheet.
 2. Extensions > Apps Script. Delete what's in Code.gs and paste the whole of [`paste-into-apps-script/SeatedMeals.gs`](paste-into-apps-script/SeatedMeals.gs). Save.
 3. Reload the spreadsheet. A **Seated Meals** menu appears.
-4. Seated Meals > **Make practice data**. The first run asks for permission: Review permissions, pick your account, Advanced, Go to the project (unsafe), Allow. It's your own script, and it can only touch this spreadsheet. You should see Students, Faculty, Faculty list, Not attending, Past event and the setup tabs.
+4. Seated Meals > **Make practice data**. The first run asks for permission: Review permissions, pick your account, Advanced, Go to the project (unsafe), Allow. It's your own script; Permissions, under The dashboard above, says what the screen asks for and why. You should see Students, Faculty, Faculty list, Not attending, Past event and the setup tabs.
 5. Seated Meals > **Add a past event to history**, name "Practice dinner B", date 2026-11-10. It says how many rows matched; SM Needs you lists the two planted rows that don't (a misspelled name and a student who doesn't exist).
-6. Seated Meals > **Open dashboard**, type who you are and why, and press **Sort**. Or use Seated Meals > **Sort**, which asks the same thing in a box. It says how many students and faculty it seated. Read **SM Check** (every row should be Pass or Not checked) and **SM Needs you** (the planted data problems: a student with no email, a duplicate row, faculty who didn't answer, and so on). Look at one table in **SM By table**: two faculty, then about seven students from at least three forms, one Waiter and one Assistant.
+6. Seated Meals > **Open dashboard** and press **Sort**. Or use Seated Meals > **Sort**, which asks who is running it and why in a box. It says how many students and faculty it seated. Read **SM Check** (every row should be Pass or Not checked) and **SM Needs you** (the planted data problems: a student with no email, a duplicate row, faculty who didn't answer, and so on). Look at one table in **SM By table**: two faculty, then about seven students from at least three forms, one Waiter and one Assistant.
 7. In **SM Seating**, change one student's Table to another table and run **Check again**. SM Check still passes (or flags the table if you made it too full), and the shared tabs follow your edit.
 
 ### Real run, in the school's Google account
@@ -149,8 +160,11 @@ git clone https://github.com/CivicAIClub/case-g-seated-meals.git
 cd case-g-seated-meals
 npm test          # all tests, Node 22 or newer, nothing to install
 npm run demo      # the whole flow on practice data; writes demo-output/*.csv and prints SM Check
-npm run bundle    # rebuilds paste-into-apps-script/SeatedMeals.gs after changing core/ or apps-script/Main.gs
+npm run bundle    # rebuilds paste-into-apps-script/SeatedMeals.gs after changing core/ or apps-script/
+npm run preview   # the dashboard on http://localhost:8787 with practice data, no Google account needed
 ```
+
+`npm run preview` runs the page in your browser against the fake spreadsheet the tests use, loaded with fresh practice data. Add `?state=empty` (nothing sorted), `?state=sorted` or `?state=problems` (a hand edit that breaks a check). `/kit` shows every part of the page's look (buttons, cards, switches and so on) in one place. Other options: `?as=someone@example.org` to be a person without access, `?fail=accounts` for the multi-account card, `?delay=2000` to see the loading state, `?view=seating` to start on a step. It never touches Google. To save screenshots, run `node scripts/screens.cjs` with the preview running; it uses Playwright if the computer has it (it is not one of the repo's dependencies).
 
 There are no dependencies and no environment variables, so there is no `.env.example` yet. Add one the moment a credential or ID is needed.
 
@@ -166,18 +180,25 @@ case-g-seated-meals/
 │   ├── practice.js            ← the practice data generator
 │   └── panel.js               ← the dashboard's settings: tabs to page, and page to cells
 ├── apps-script/
-│   ├── Main.gs                ← the menu, handlers and write helpers (the only file that touches Sheets)
-│   ├── Dashboard.html         ← the dashboard page (runs in the browser, inside the spreadsheet)
+│   ├── Main.gs                ← the menu, the web app (doGet, SM_api), handlers and write helpers (the only file that touches Sheets)
+│   ├── dashboard/             ← the dashboard page, joined into the paste file by npm run bundle
+│   │   ├── index.html         ← the frame: which files go in, in order
+│   │   ├── styles.css         ← the look: colors, sizes and every component's style
+│   │   ├── app.js             ← components, the top bar and steps, saving, and the one call to the script
+│   │   └── views/*.js         ← one file per screen (Set up, People, Seating, Share, The year, New meal)
 │   └── *.gs                   ← generated copies of core/ (npm run bundle)
 ├── paste-into-apps-script/
 │   └── SeatedMeals.gs         ← generated: the one file to paste into the Apps Script editor (the page rides inside it)
 ├── scripts/
 │   ├── build-apps-script.cjs  ← npm run bundle
-│   └── demo.cjs               ← npm run demo
+│   ├── demo.cjs               ← npm run demo
+│   ├── preview.cjs            ← npm run preview (and preview-kit.js, the /kit page); never in the paste file
+│   └── screens.cjs            ← screenshots of the preview, for pull requests and docs/screens/
 ├── tests/                     ← npm test (node:test), with a fake spreadsheet in tests/helpers/
 ├── docs/
 │   ├── spec.md                ← the build spec (never rewritten)
-│   └── decisions.md           ← calls made while building
+│   ├── decisions.md           ← calls made while building
+│   └── screens/               ← screenshots of the dashboard
 ├── .cursor/rules/             ← committed Cursor rules (workflow and project context)
 └── .github/                   ← pull request template, CODEOWNERS, CI (npm test, demo, bundle check)
 ```
@@ -186,7 +207,8 @@ case-g-seated-meals/
 
 - Branch from `main` as `feature/<short-description>`, `fix/<short-description>`, or `chore/<short-description>` (lowercase, hyphens).
 - Every change goes through a pull request with at least one approval. `main` cannot be pushed to directly.
-- After changing `core/` or `apps-script/Main.gs`, run `npm run bundle` and commit the paste file; CI checks it is current.
+- After changing `core/` or anything in `apps-script/`, run `npm run bundle` and commit the paste file; CI checks it is current.
+- To look at the dashboard while changing it, run `npm run preview` and reload the page after each change (it rebuilds on its own).
 - Never commit secrets. Put real values in a gitignored `.env`; list variable names with placeholders in `.env.example`.
 - Cursor rules for this project are committed in `.cursor/rules/`. You do not need to paste anything into your IDE settings.
 - The full Git walkthrough for beginners is the club's **[Developer Onboarding Guide](https://github.com/CivicAIClub/docs/blob/main/developer-onboarding.md)**.
