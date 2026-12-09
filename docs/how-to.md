@@ -65,7 +65,7 @@ For a winter advisory dinner, choose **Keep groups together** and **Advisory** o
 
 ![Seating for an advisory dinner](screens/11-advisory-sorted.png)
 
-Some warnings are expected when groups are kept together: tables can hold 8 to 10 people, because a group isn't split to even them out.
+Some warnings are expected when groups are kept together. Tables hold 8 to 10 people, because a group isn't split to even them out. A few students sit with someone from last time, because their whole group sits together. A table whose group has nobody from the forms that wait gets no waiter: let another form wait, or move someone.
 
 ### A lunch with the same tables
 
