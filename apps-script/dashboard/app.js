@@ -481,7 +481,7 @@ var SM = (function () {
     if (p) body += '<div class="card">' + stats([[p.students, 'students'], [p.faculty, 'faculty'], p.guests ? [p.guests, p.guests === 1 ? 'guest' : 'guests'] : null, [p.tablesSet, 'tables']]) + '</div>';
     if (last) {
       var need = last.counts.warning + last.counts.fail, total = last.counts.pass + need;
-      body += '<div class="card"><p>' + SM.ui.dot(need ? (last.counts.fail ? 'bad' : 'warn') : 'ok') + ' ' + (need ? esc(plural(need, 'check')) + ' need a look' : esc(total + ' of ' + total) + ' checks pass') + '</p></div>';
+      body += '<div class="card"><p>' + SM.ui.dot(need ? (last.counts.fail ? 'bad' : 'warn') : 'ok') + ' ' + (need ? esc(plural(need, 'check')) + (need === 1 ? ' needs' : ' need') + ' a look' : esc(total + ' of ' + total) + ' checks pass') + '</p></div>';
     }
     if (meal.listsUrl) body += '<div class="card">' + SM.ui.linkButton('Open the lists', meal.listsUrl, { kind: 'primary' }) + '</div>';
     body += '<p class="muted small" style="margin-top:var(--s4)">To change this meal, open the link on a laptop.</p>';

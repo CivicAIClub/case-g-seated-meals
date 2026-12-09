@@ -166,12 +166,12 @@ if (require.main === module) {
   start(port).then(server => {
     const base = 'http://localhost:' + server.address().port;
     console.log('Seated Meals preview on ' + base + ' (practice data only; Ctrl+C stops it)\n');
-    for (const [name, what] of Object.entries(STATES)) console.log('  ' + (base + '/?state=' + name).padEnd(44) + what);
-    console.log('  ' + (base + '/kit').padEnd(44) + 'every component');
-    console.log('  ' + (base + '/?as=stranger@example.org').padEnd(44) + 'someone who can\'t open the spreadsheet');
-    console.log('  ' + (base + '/?fail=accounts').padEnd(44) + 'Google\'s more-than-one-account error');
-    console.log('  ' + (base + '/?where=dialog').padEnd(44) + 'the page inside the spreadsheet');
-    console.log('  ' + (base + '/?mode=open').padEnd(44) + 'the box Open dashboard shows (also mode=link)');
+    for (const [name, what] of Object.entries(STATES)) console.log('  ' + (base + '/?state=' + name).padEnd(48) + what);
+    console.log('  ' + (base + '/kit').padEnd(48) + 'every component');
+    console.log('  ' + (base + '/?as=stranger@example.org').padEnd(48) + 'someone who can\'t open the spreadsheet');
+    console.log('  ' + (base + '/?fail=accounts').padEnd(48) + 'Google\'s more-than-one-account error');
+    console.log('  ' + (base + '/?where=dialog').padEnd(48) + 'the page inside the spreadsheet');
+    console.log('  ' + (base + '/?mode=open').padEnd(48) + 'the box Open dashboard shows (also mode=link)');
     console.log('\nAdd &view=people (or seating, share, year) to open a screen, &fresh=1 to start a state over,');
     console.log('&delay=1500 to slow every answer down. Edits show on reload: the page rebuilds itself.');
   });

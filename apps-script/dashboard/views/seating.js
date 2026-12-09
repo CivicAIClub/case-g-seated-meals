@@ -33,7 +33,7 @@
   function summary(state) {
     var last = state.last, c = last.counts, need = c.warning + c.fail, checks = c.pass + need;
     var line = SM.stats([[last.seated.students, 'students'], [last.seated.faculty, 'faculty'], last.seated.guests ? [last.seated.guests, last.seated.guests === 1 ? 'guest' : 'guests'] : null, [Object.keys(last.tables).length, 'tables']]);
-    var result = need ? ui.badge(SM.plural(need, 'check') + ' need a look', c.fail ? 'bad' : 'warn') : ui.badge(checks + ' of ' + checks + ' checks pass', 'ok');
+    var result = need ? ui.badge(SM.plural(need, 'check') + (need === 1 ? ' needs' : ' need') + ' a look', c.fail ? 'bad' : 'warn') : ui.badge(checks + ' of ' + checks + ' checks pass', 'ok');
     var buttons = '<div class="row-gap">' + ui.button('Check again', { kind: 'plain', action: 'checkAgain', busy: SM.busy === 'checkAgain', disabled: !!SM.busy }) +
       ui.button('Shuffle', { action: 'shuffle', busy: SM.busy === 'shuffle', disabled: !!SM.busy }) + ui.button('Sort again', { action: 'sort', busy: SM.busy === 'sort', disabled: !!SM.busy }) + '</div>';
     return '<div class="card"><div class="card-head" style="margin-bottom:0;align-items:center"><div class="row-gap">' + line + result + '</div>' + buttons + '</div>' +

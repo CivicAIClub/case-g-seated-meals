@@ -50,7 +50,7 @@
       ui.row({ lead: ui.dot('ok'), title: 'Everyone coming has exactly one seat', meta: '325 students and 69 faculty, each seated once.' }) + '</ul>' }));
     body += section('Notices and badges', 'Check results only use red, amber and green.', ui.notice({ tone: 'warn', lines: ['There are 12 more people coming than seats. Set more tables.'] }) +
       ui.notice({ tone: 'bad', title: 'Not saved:', lines: ['Give the meal a name.', 'Set at least one table.'] }) + ui.notice({ tone: 'info', lines: ['Saved to the year.'] }) +
-      '<div class="row-gap">' + ui.badge('18 of 18 checks pass', 'ok') + ui.badge('2 need a look', 'warn') + ui.badge('1 fails', 'bad') + ui.badge('Planning') + '</div>');
+      '<div class="row-gap">' + ui.badge('18 of 18 checks pass', 'ok') + ui.badge('2 need a look', 'warn') + ui.badge('1 check fails', 'bad') + ui.badge('Planning') + '</div>');
     body += section('Side panel, toast and dialog', 'Details slide in from the right. A toast can offer Undo. A dialog asks before something hard to undo.',
       '<div class="card row-gap">' + ui.button('Open a side panel', { action: 'kitPanel' }) + ui.button('Show a toast', { action: 'kitToast' }) + ui.button('Open a dialog', { action: 'kitDialog' }) + '</div>');
     body += section('Loading blocks', 'The page\'s shape in gray while it loads.', ui.skeleton('card'));
