@@ -1,9 +1,9 @@
 'use strict';
 // The dashboard: reading the tabs into what the page shows (SMPanel.state), turning what a
-// person picked into the cells to change (SMPanel.edits), and the script functions the page
+// person picked into the cells to change (SMPanel.edits), and SM_api, the one function the page
 // calls, run against the fake spreadsheet the way Apps Script runs the paste file. The page's
-// own clicks are tried by hand in a real spreadsheet; here the page is checked for what it may
-// and may not contain. Every name is invented.
+// own clicks are tried in the preview (npm run preview); here the page's source is checked for
+// what it may and may not contain. Every name is invented.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,10 +11,13 @@ const path = require('node:path');
 const { core, practiceTabs, workbook, student, setEvent } = require('./helpers/fixtures.cjs');
 const { plain } = require('./helpers/core.cjs');
 const { loadBundle } = require('./helpers/fake-spreadsheet.cjs');
+const { page: joinPage, pageFiles } = require('../scripts/build-apps-script.cjs');
 const { SMPanel, SMRead, SMSeat, SMOutput } = core;
 
 const root = path.join(__dirname, '..');
-const page = fs.readFileSync(path.join(root, 'apps-script', 'Dashboard.html'), 'utf8');
+const page = joinPage();
+// The page's own source files: index.html, styles.css, app.js and views/*.js.
+const SOURCES = pageFiles().map(rel => [rel, fs.readFileSync(path.join(root, rel), 'utf8')]);
 
 // What the page would send back unchanged for a state.
 function settingsOf(state) {
@@ -40,13 +43,18 @@ test('the state has this dinner\'s choices, the rules in rank order, the room an
   const s = plain(SMPanel.state(practiceTabs({ withPast: true }).tabs));
   assert.deepEqual(s.event, { name: 'Candlelight', date: '2026-12-15', sort: 'Mixed', togetherBy: 'Advisory', seats: 10, adults: 2, waiters: 1, assistants: 1,
     waiterForms: null, assistantForms: null, seatNoAnswer: false, seatChorus: false, familyOwnTable: true, seed: 1 });
-  assert.deepEqual(s.choices, { together: ['Advisory', 'Sport', 'Form', 'Boarding or day', 'Gender'], forms: ['Senior', 'Junior', 'Sophomore', 'Freshman'] });
+  assert.deepEqual(s.choices, { together: ['Advisory', 'Sport', 'Form', 'Boarding or day', 'Gender'], forms: ['Senior', 'Junior', 'Sophomore', 'Freshman'],
+    ruleOrder: ['forms', 'perForm', 'tablemates', 'waited', 'neighbors', 'gender', 'boarding', 'sameStudents', 'sameFaculty'] });
   assert.deepEqual(s.rules.map(r => r.id), ['forms', 'perForm', 'tablemates', 'waited', 'neighbors', 'gender', 'boarding', 'sameStudents', 'sameFaculty']);
   assert.deepEqual(s.rules[0], { id: 'forms', text: 'At least this many forms at each table', on: true, value: 3, hasValue: true, onlyFor: 'Mixed', needs: '', missing: false });
   assert.equal(s.rules.find(r => r.id === 'neighbors').onlyFor, 'Together');
   assert.equal(s.tables.length, 47);
   assert.deepEqual(s.tables[46], { num: 47, row: 'E', inUse: false, seats: 10 });
+  const byForm = s.people.byForm;
+  delete s.people.byForm;
   assert.deepEqual(s.people, { students: 325, faculty: 69, guests: 6, total: 400, tablesSet: 46, seats: 460, season: 'Fall 2026 - 2027', notAttending: 25, locked: 0, chorus: 9 });
+  assert.deepEqual(Object.keys(byForm), ['Senior', 'Junior', 'Sophomore', 'Freshman'], 'students coming, by form, for "who can wait"');
+  assert.equal(Object.values(byForm).reduce((a, b) => a + b, 0), 325);
   assert.equal(s.last, null, 'nothing is sorted yet');
   assert.ok(s.problems.some(p => /9 in the Festival Chorus/.test(p)), 'notes for the finish message are listed');
 });
@@ -169,28 +177,21 @@ test('choices that can\'t be used are refused in plain words, and nothing is sav
 test('text that Sheets would read as a formula is saved as text', () => {
   const b = loadBundle();
   b.context.SM_makePracticeData();
-  const s = settingsOf(JSON.parse(b.context.SM_dashLoad()).state);
+  const s = settingsOf(b.api('load').state);
   s.event.name = '=HYPERLINK("x")';
-  assert.equal(JSON.parse(b.context.SM_dashSave(JSON.stringify({ settings: s }))).state.event.name, '=HYPERLINK("x")');
+  assert.equal(b.api('saveSettings', { settings: s }).state.event.name, '=HYPERLINK("x")');
   assert.equal(b.sheet('Event').raw.get('2,2'), "'=HYPERLINK(\"x\")");
 });
 
-// ---------- The script functions the page calls ----------
-
-test('the menu opens the dashboard as a page that stays beside the spreadsheet', () => {
-  const b = loadBundle();
-  b.context.onOpen();
-  assert.deepEqual(b.ui.menus[0].items[0], ['Open dashboard', 'SM_openDashboard']);
-  b.context.SM_openDashboard();
-  const shown = b.ui.shown.filter(s => s.kind === 'dialog');
-  assert.equal(shown.length, 1);
-  assert.equal(shown[0].title, 'Seated Meals');
-  assert.equal(shown[0].page.html, page.trimEnd(), 'the page in the paste file is apps-script/Dashboard.html');
-  assert.deepEqual([shown[0].page.width, shown[0].page.height], [1040, 620]);
-  assert.ok(b.sheet('Event') && b.sheet('Rules') && b.sheet('Tables'), 'opening it creates the setup tabs');
+test('the signed-in person\'s initials for the top bar come from their email', () => {
+  assert.deepEqual(plain(SMPanel.user('avery.testwood@example.org')), { email: 'avery.testwood@example.org', initials: 'AT' });
+  assert.deepEqual(plain(SMPanel.user('jmockstone@example.org')), { email: 'jmockstone@example.org', initials: 'JM' });
+  assert.deepEqual(plain(SMPanel.user('')), { email: '', initials: '' });
 });
 
-test('load, change the choices, Sort, Check my edits and Shuffle again, all from the page', () => {
+// ---------- SM_api, the one function the page calls ----------
+
+test('load, change the choices, Sort, Check again and Shuffle, all through SM_api', () => {
   const b = loadBundle();
   b.context.SM_makePracticeData();
   b.ui.answers.push({ text: 'Practice dinner B' }, { text: '2026-11-10' });
@@ -198,76 +199,88 @@ test('load, change the choices, Sort, Check my edits and Shuffle again, all from
   const shownBefore = b.ui.shown.length;
   const studentsBefore = JSON.stringify(b.sheet('Students').data), facultyBefore = JSON.stringify(b.sheet('Faculty').data);
 
-  let r = JSON.parse(b.context.SM_dashLoad());
+  let r = b.api('load');
   assert.deepEqual(Object.keys(r), ['state']);
   assert.equal(r.state.last, null);
+  assert.deepEqual(r.state.user, { email: 'tester@example.org', initials: 'TE' });
+  assert.equal(r.state.book.name, 'Seated Meals practice');
+  assert.equal(typeof r.state.book.tabs['SM Seating'], 'undefined', 'no SM Seating tab before a Sort');
+  assert.equal(typeof r.state.book.tabs.Event, 'number', 'each tab\'s ID, so the page can link to it');
   const s = settingsOf(r.state);
 
-  // No name: nothing happens.
-  r = JSON.parse(b.context.SM_dashSort(JSON.stringify({ settings: s, who: '  ', newShuffle: false })));
-  assert.deepEqual(r.problems, ['Type your name and why first. It goes in SM Run log.']);
-  assert.equal(b.sheet('SM Seating'), undefined);
-
-  // Sort with the chorus seated and two rules swapped.
+  // Sort with the chorus seated and two rules swapped. No "who and why": the run log gets the
+  // signed-in email, and the note when there is one.
   s.event.seatChorus = true;
   s.rules = [s.rules[1], s.rules[0]].concat(s.rules.slice(2));
-  r = JSON.parse(b.context.SM_dashSort(JSON.stringify({ settings: s, who: 'Tester, from the dashboard', newShuffle: false })));
+  r = b.api('sort', { settings: s, note: 'from the dashboard' });
   assert.match(r.message, /^Seated 325 students and 78 faculty at 46 tables\. 0 rules not fully met\./);
   assert.deepEqual(r.state.last.seated, { students: 325, faculty: 78, guests: 6 });
-  assert.deepEqual(r.state.last.run, { time: '2026-12-01 09:00', who: 'Tester, from the dashboard' });
+  assert.deepEqual(r.state.last.run, { time: '2026-12-01 09:00', who: 'tester@example.org · from the dashboard' });
   assert.equal(r.state.event.seatChorus, true);
   assert.deepEqual(r.state.rules.map(x => x.id).slice(0, 2), ['perForm', 'forms']);
   assert.equal(b.sheet('Event').rows().find(x => x[0] === 'Festival Chorus')[1], 'Seat');
-  assert.equal(b.sheet('SM Run log').rows()[1][1], 'Tester, from the dashboard');
+  assert.equal(b.sheet('SM Run log').rows()[1][1], 'tester@example.org · from the dashboard');
   assert.equal(JSON.stringify(b.sheet('Students').data), studentsBefore, 'the dashboard never writes Students');
   assert.equal(JSON.stringify(b.sheet('Faculty').data), facultyBefore, 'or Faculty');
   assert.equal(b.ui.shown.length, shownBefore, 'no pop-up boxes: the page shows the messages itself');
 
   // A second Sort would replace hand edits, so the script asks first.
-  r = JSON.parse(b.context.SM_dashSort(JSON.stringify({ settings: s, who: 'Tester', newShuffle: true })));
-  assert.equal(r.confirm, true);
+  r = b.api('shuffle', { settings: s });
+  assert.equal(r.confirm, 'replace');
   assert.equal(b.sheet('SM Run log').rows().length, 2, 'nothing was sorted');
   const seatingBefore = JSON.stringify(b.sheet('SM Seating').rows());
-  r = JSON.parse(b.context.SM_dashSort(JSON.stringify({ settings: s, who: 'Tester, another shuffle', newShuffle: true, replace: true })));
+  r = b.api('shuffle', { settings: s, replace: true });
   assert.equal(r.state.event.seed, 2);
   assert.notEqual(JSON.stringify(b.sheet('SM Seating').rows()), seatingBefore);
   assert.equal(r.state.last.counts.fail, 0);
+  assert.equal(b.sheet('SM Run log').rows()[2][1], 'tester@example.org', 'no note: just the email');
 
-  // A hand edit, then Check my edits. The map's counts follow the edit.
+  // A hand edit, then Check again. The map's counts follow the edit.
   const rows = b.sheet('SM Seating').data, i = rows.findIndex((row, k) => k > 1 && row[2] === 'Student' && row[0] === 5);
   const at5 = r.state.last.tables['5'].students, at6 = r.state.last.tables['6'].students;
   rows[i][0] = 6;
-  r = JSON.parse(b.context.SM_dashCheck(JSON.stringify({ settings: settingsOf(r.state) })));
+  r = b.api('checkAgain', { settings: settingsOf(r.state) });
   assert.match(r.message, /^Checked: 0 failures, \d+ warnings\. Read SM Check\.$/);
   assert.deepEqual([r.state.last.tables['5'].students, r.state.last.tables['6'].students], [at5 - 1, at6 + 1]);
 
-  // Save settings alone.
+  // Saving settings alone, a moment after a change.
   const t = settingsOf(r.state);
   t.tables.find(x => x.num === 12).inUse = false;
-  r = JSON.parse(b.context.SM_dashSave(JSON.stringify({ settings: t })));
-  assert.equal(r.message, 'Saved.');
+  r = b.api('saveSettings', { settings: t });
+  assert.equal(r.message, 'Saved');
   assert.equal(b.sheet('Tables').rows().find(x => x[0] === 12)[2], 'No');
-  assert.equal(JSON.parse(b.context.SM_dashSave(JSON.stringify({ settings: t }))).message, 'Nothing to save.');
+  assert.equal(b.api('saveSettings', { settings: t }).message, 'Nothing to save');
 });
 
 test('a problem in the spreadsheet comes back as words on the page, with the settings still there', () => {
   const b = loadBundle();
-  let r = JSON.parse(b.context.SM_dashLoad());
+  let r = b.api('load');
   assert.equal(r.state.people, null);
-  r = JSON.parse(b.context.SM_dashSort(JSON.stringify({ settings: settingsOf(r.state), who: 'Tester', newShuffle: false })));
+  r = b.api('sort', { settings: settingsOf(r.state) });
   assert.equal(r.stopped, 'The Students tab is missing or empty. Download the student file as CSV and import it as a tab named Students.');
   assert.equal(r.state.event.name, 'Candlelight');
-  r = JSON.parse(b.context.SM_dashCheck(JSON.stringify({ settings: settingsOf(r.state) })));
+  r = b.api('checkAgain', { settings: settingsOf(r.state) });
   assert.match(r.stopped, /^The Students tab is missing or empty/);
+  const bad = settingsOf(r.state);
+  bad.event.name = ' ';
+  assert.deepEqual(b.api('saveSettings', { settings: bad }).problems, ['Give the dinner a name.']);
 });
 
-test('the page can show one of the spreadsheet\'s tabs, and only those', () => {
+test('SM_api turns away an action it doesn\'t have and input it can\'t read, and never throws', () => {
+  const b = loadBundle();
+  assert.match(JSON.parse(b.context.SM_api('deleteEverything', '{}')).stopped, /^The page asked for "deleteEverything", which this script doesn't have/);
+  assert.match(JSON.parse(b.context.SM_api('toString', '{}')).stopped, /which this script doesn't have/, 'not even one every object has');
+  assert.match(JSON.parse(b.context.SM_api('load', '{not json')).stopped, /couldn't read/);
+  assert.deepEqual(Object.keys(JSON.parse(b.context.SM_api('load'))), ['state']);
+});
+
+test('the page can show one of the spreadsheet\'s tabs inside the spreadsheet, and only those', () => {
   const b = loadBundle();
   b.context.SM_makePracticeData();
-  assert.deepEqual(JSON.parse(b.context.SM_dashShowTab(JSON.stringify({ name: 'Not attending' }))), {});
+  assert.deepEqual(Object.keys(b.api('showTab', { name: 'Not attending' })), ['state']);
   assert.equal(b.spreadsheet.active, 'Not attending');
-  assert.deepEqual(JSON.parse(b.context.SM_dashShowTab(JSON.stringify({ name: 'SM By table' }))), { stopped: 'There is no SM By table tab yet.' });
-  assert.deepEqual(JSON.parse(b.context.SM_dashShowTab(JSON.stringify({ name: 'Secrets' }))), { stopped: 'The dashboard can\'t open "Secrets".' });
+  assert.equal(b.api('showTab', { name: 'SM By table' }).stopped, 'There is no SM By table tab yet.');
+  assert.equal(b.api('showTab', { name: 'Secrets' }).stopped, 'The dashboard can\'t open "Secrets".');
   assert.equal(b.spreadsheet.active, 'Not attending');
 });
 
@@ -283,27 +296,49 @@ test('setSettings_ refuses every tab but Event, Rules and Tables', () => {
 
 test('the page loads nothing from outside and keeps nothing in the browser', () => {
   const banned = [[/https?:/i, 'a web address'], [/\/\/[a-z0-9-]+\.[a-z]{2,}/i, 'a web address'], [/\bfetch\s*\(/, 'fetch('], [/XMLHttpRequest|WebSocket|EventSource|sendBeacon/, 'a network call'],
-    [/<script[^>]*\ssrc\s*=/i, 'a script from a file'], [/<link\b/i, 'a linked file'], [/@import|url\s*\(/i, 'a linked style or image'],
+    [/<script[^>]*\ssrc\s*=/i, 'a script from a file'], [/<link\b/i, 'a linked file'], [/@import|url\s*\(/i, 'a linked style or image'], [/@font-face/i, 'a web font'],
     [/<(img|iframe|object|embed|video|audio|form)\b/i, 'an embedded file or a form'], [/\beval\s*\(|new Function\b/, 'eval'],
-    [/localStorage|sessionStorage|indexedDB|document\.cookie/, 'browser storage'], [/\bwindow\.open\b|location\.(href|assign|replace)/, 'opening another page']];
+    [/localStorage|sessionStorage|indexedDB|document\.cookie/, 'browser storage'], [/\bwindow\.open\b|location\.(href|assign|replace)/, 'opening another page'],
+    [/google\.script\.host/, 'google.script.host (the page also runs in its own tab, where there is no host)']];
   const found = [];
-  page.split('\n').forEach((line, i) => banned.forEach(([re, what]) => { if (re.test(line)) found.push('Dashboard.html:' + (i + 1) + ' ' + what + ': ' + line.trim().slice(0, 100)); }));
+  for (const [rel, text] of SOURCES) text.split('\n').forEach((line, i) => banned.forEach(([re, what]) => { if (re.test(line)) found.push(rel + ':' + (i + 1) + ' ' + what + ': ' + line.trim().slice(0, 100)); }));
   assert.deepEqual(found, []);
 });
 
-test('the page only calls the script\'s dashboard functions, and each one exists', () => {
+test('the page only calls SM_api, only through SM.api, and only with actions the script has', () => {
   const b = loadBundle();
-  const called = [...new Set([...page.matchAll(/call\('(\w+)'/g)].map(m => m[1]))].sort();
-  assert.deepEqual(called, ['SM_dashCheck', 'SM_dashLoad', 'SM_dashSave', 'SM_dashShowTab', 'SM_dashSort']);
-  called.forEach(fn => assert.equal(typeof b.context[fn], 'function', fn));
-  assert.equal([...page.matchAll(/google\.script\.(\w+)/g)].every(m => m[1] === 'run'), true, 'nothing but google.script.run');
-  assert.equal((page.match(/google\.script\.run/g) || []).length, 1, 'and only through call()');
+  // The code without its comments, which mention google.script.run when they explain it.
+  const all = SOURCES.map(([, text]) => text.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')).join('\n');
+  assert.deepEqual([...new Set([...all.matchAll(/google\.script\.(\w+)/g)].map(m => m[1]))], ['run'], 'nothing but google.script.run');
+  assert.equal((all.match(/google\.script\.run\b(?!\))/g) || []).length, 1, 'called in one place, SM.api (the other mention only checks that it exists)');
+  assert.equal((all.match(/\.SM_api\(/g) || []).length, 1, 'and it calls SM_api only');
+  const asked = [...new Set([...all.matchAll(/SM\.(?:api|run)\('(\w+)'/g)].map(m => m[1]))].sort();
+  assert.ok(asked.includes('load') && asked.includes('saveSettings'));
+  for (const action of asked) assert.ok(!/which this script doesn't have/.test(JSON.parse(b.context.SM_api(action, '{}')).stopped || ''), action);
+  // Actions named in data-action that SM.run sends on, like sort and shuffle, are checked too.
+  for (const action of ['sort', 'shuffle', 'checkAgain']) assert.equal(typeof b.context.SM_ACTIONS[action], 'object', action);
 });
 
-test('the page shows people\'s names as text, never as markup', () => {
-  // Everything from the spreadsheet goes through esc() before it is put into the page.
-  const html = page.slice(page.indexOf('<script>'));
-  const risky = html.split('\n').filter(l => /innerHTML/.test(l) && /\+\s*(p\[\d\]|n\[\d\]|r\.(rule|details|result|text)|t\.row|f|e\.togetherBy|last\.run\.\w+)\s*(\+|;)/.test(l));
+test('the page shows what comes from the spreadsheet as text, never as markup', () => {
+  // Everything from the spreadsheet goes through esc() (or a component that calls it) before it is
+  // put into the page. This catches the usual slip: a state value added to HTML without esc().
+  const risky = [];
+  for (const [rel, text] of SOURCES) {
+    if (!rel.endsWith('.js')) continue;
+    text.split('\n').forEach((line, i) => {
+      if (/\+\s*(p\[\d\]|n\[\d\]|r\.(rule|details|result|text|name)|t\.row|e\.(name|togetherBy)|last\.run\.\w+|state\.event\.name|u\.email)\s*(\+|;|\))/.test(line)) risky.push(rel + ':' + (i + 1) + ': ' + line.trim().slice(0, 120));
+    });
+  }
   assert.deepEqual(risky, []);
-  assert.match(html, /function esc\(v\) \{ return String\(.*replace\(\/\[&<>"'\]\/g/);
+  assert.match(SOURCES.find(([rel]) => rel.endsWith('app.js'))[1], /function esc\(v\) \{ return String\(.*replace\(\/\[&<>"'\]\/g/);
+});
+
+test('every view file registers one screen, and the page includes each of them', () => {
+  const views = SOURCES.filter(([rel]) => /\/views\/[\w-]+\.js$/.test(rel));
+  assert.deepEqual(views.map(([rel]) => rel.split('/').pop()).sort(), ['new-meal.js', 'people.js', 'seating.js', 'setup.js', 'share.js', 'year.js']);
+  const index = SOURCES.find(([rel]) => rel.endsWith('index.html'))[1];
+  for (const [rel, text] of views) {
+    assert.equal((text.match(/SM\.view\('/g) || []).length, 1, rel);
+    assert.ok(index.includes('/*! include views/' + rel.split('/').pop() + ' */'), rel + ' is in index.html');
+  }
 });

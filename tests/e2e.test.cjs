@@ -13,7 +13,7 @@ test('the menu has every item, each pointing at a handler that exists', () => {
   b.context.onOpen();
   const menu = b.ui.menus[0];
   assert.equal(menu.name, 'Seated Meals');
-  assert.deepEqual(menu.items.map(i => i[0]), ['Open dashboard', 'Sort', 'Sort again with a new shuffle', 'Check again', 'Save this event to history', 'Add a past event to history', 'Make practice data']);
+  assert.deepEqual(menu.items.map(i => i[0]), ['Open dashboard', 'Get the dashboard link', 'Sort', 'Sort again with a new shuffle', 'Check again', 'Save this event to history', 'Add a past event to history', 'Make practice data']);
   menu.items.forEach(([, fn]) => { assert.equal(typeof b.context[fn], 'function', fn); assert.ok(!fn.endsWith('_')); });
 });
 
@@ -38,7 +38,7 @@ test('practice data, a past event, Sort, Check again after a hand edit, Save, an
   assert.ok(b.sheet('SM Check').isBold(1, 1) && b.sheet('SM Check').getFrozenRows() === 1);
   const log = b.sheet('SM Run log').rows();
   assert.deepEqual(log[0], ['Time', 'Who and why', 'Event', 'Date', 'Sort', 'Seed', 'Rules as used', 'Students', 'Faculty', 'Tables', 'Rules not fully met']);
-  assert.equal(log[1][1], 'Christoph, first practice run');
+  assert.equal(log[1][1], 'tester@example.org · Christoph, first practice run', 'the signed-in email, then what they typed');
   assert.equal(log[1][7], 325);
 
   // A hand edit: move one student to another table, then Check again.
