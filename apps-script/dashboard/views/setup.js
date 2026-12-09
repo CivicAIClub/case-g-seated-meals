@@ -65,11 +65,14 @@
     return ui.card({ title: 'Who waits', body: row('waiterForms', 'Waiters come from') + row('assistantForms', 'Assistants come from') });
   }
 
-  function rulesCard(draft) {
-    var sort = draft.event.sort;
+  function rulesCard(state, draft) {
+    var sort = draft.event.sort, meal = state.meal || {}, off = meal.rulesOff || [];
     var items = draft.rules.map(function (r, i) {
-      var idle = r.onlyFor && r.onlyFor !== sort, why = '';
-      if (idle) why = r.onlyFor === 'Together' ? 'Only used when groups are kept together.' : 'Only used when the forms are mixed.';
+      // A same-tables meal turns off the rules against repeat tables (Sort does this, not the Rules tab).
+      var sameOff = off.indexOf(r.id) >= 0;
+      var idle = sameOff || (r.onlyFor && r.onlyFor !== sort), why = '';
+      if (sameOff) why = 'Off for this meal: everyone keeps their table from ' + meal.sameTables.name + '.';
+      else if (idle) why = r.onlyFor === 'Together' ? 'Only used when groups are kept together.' : 'Only used when the forms are mixed.';
       else if (r.missing && r.on) why = 'The student list has no ' + r.needs + ' column, so this can\'t be checked.';
       var text = esc(r.text);
       if (r.hasValue) text = text.replace('this many', '<input class="inline-num" type="number" min="1" step="1" id="rule-value-' + esc(r.id) + '" data-change="ruleValue" data-rule="' + i + '" value="' + esc(r.value) + '" aria-label="How many">');
@@ -115,7 +118,7 @@
         (p ? SM.stats([[p.students, 'students'], [p.faculty, 'faculty'], p.guests ? [p.guests, p.guests === 1 ? 'guest' : 'guests'] : null]) : '') + '</div>';
       var problems = !p && state.problems.length ? ui.notice({ tone: 'bad', lines: state.problems }) : '';
       return head + problems + '<div class="grid-2"><div class="stack">' + buildCard(state, draft) + tablesCard(state, draft) + eachTableCard(draft) + whoWaitsCard(state, draft) + '</div>' +
-        '<div class="stack">' + rulesCard(draft) + facultyCard(draft) + moreCard(state, draft) + '</div></div>' +
+        '<div class="stack">' + rulesCard(state, draft) + facultyCard(draft) + moreCard(state, draft) + '</div></div>' +
         '<div class="view-foot">' + ui.button('Next: People', { kind: 'primary', action: 'go', attrs: { 'data-view': 'people' } }) + '</div>';
     },
     after: function (root) { wireRuleDrag(root); wireTableDrag(root); }

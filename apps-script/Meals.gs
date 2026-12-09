@@ -182,7 +182,9 @@ var SMMeals = (function () {
       listsMade: !!cur.listsId, listsUrl: cur.listsUrl, listsName: cur.listsId ? fileName(cur.name, cur.date) : '', listsAt: cur.listsMade, listsBy: cur.listsBy,
       stale: !!(cur.listsId && o.seatingKey && cur.seatingKey && o.seatingKey !== cur.seatingKey),
       sorted: !!o.seatingKey, early: !!(o.today && ev.date && o.today < ev.date), today: o.today || '',
-      sameTables: cur.sameTables
+      sameTables: cur.sameTables,
+      // The rules Sort turns off for a same-tables meal, so Set up can say so.
+      rulesOff: cur.sameTables ? SAME_TABLE_RULES.slice() : []
     };
     var list = meals.filter(function (m) { return !(m.now || sameMeal(m, cur.name, cur.date)); }).map(function (m) {
       return { id: id(m.name, m.date), name: m.name, date: m.date, status: m.status === SAVED || inHistory[id(m.name, m.date)] ? SAVED : m.status, listsUrl: m.listsUrl, hasSettings: !!m.settings };

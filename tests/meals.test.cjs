@@ -224,6 +224,7 @@ test('a new meal started from a past meal gets that meal\'s settings back; from 
   assert.equal(state.last, null, 'the last meal\'s seating is gone from the main spreadsheet');
   for (const tab of SMOutput.TAB_ORDER) assert.equal(b.sheet(tab), undefined, tab + ' removed');
   assert.equal(state.meal.status, 'Planning');
+  assert.deepEqual(state.meal.rulesOff, [], 'no rules are turned off for a meal that doesn\'t keep tables');
   assert.deepEqual(state.meals.map(m => [m.name, m.status, !!m.current]).filter(m => m[0] !== 'Practice dinner A'), [['Winter advisory dinner', 'Planning', true], ['Candlelight', 'Saved', false]]);
 
   r = ok(b.api('newMeal', { name: 'Candlelight again', date: '2027-02-09', from: SMMeals.id('Candlelight', '2026-12-15') }));
@@ -270,6 +271,7 @@ test('"Same tables as" keeps everyone\'s table from that meal and picks the wait
   let r = ok(b.api('newMeal', { name: 'Lunch rotation 1', date: '2027-01-05', from: SMMeals.id('Candlelight', '2026-12-15'), sameTables: SMMeals.id('Candlelight', '2026-12-15') }));
   assert.match(r.message, /Everyone coming keeps their table from Candlelight; Sort picks the waiters again\./);
   assert.deepEqual(r.state.meal.sameTables, { name: 'Candlelight', date: '2026-12-15' });
+  assert.deepEqual(r.state.meal.rulesOff, ['tablemates', 'sameStudents', 'sameFaculty'], 'Set up shows these rules as off for this meal');
   r = sort(b);
   const second = seating(b);
   const both = Object.keys(second).filter(e => first[e]);
@@ -285,6 +287,38 @@ test('"Same tables as" keeps everyone\'s table from that meal and picks the wait
   // Check again keeps the same rules off.
   r = ok(b.api('checkAgain', { settings: settingsOf(r.state) }));
   assert.match(r.message, /^Checked: 0 failures/);
+});
+
+test('a new meal not named Candlelight seats the Festival Chorus faculty; one named Candlelight keeps what it copies', () => {
+  const b = webApp();
+  assert.equal(b.api('load').state.event.seatChorus, false, 'Candlelight leaves the chorus out');
+  sort(b);
+  saveToYear(b);
+  const candlelight = SMMeals.id('Candlelight', '2026-12-15');
+  let r = ok(b.api('newMeal', { name: 'Winter advisory dinner', date: '2027-01-26', from: candlelight }));
+  assert.match(r.message, /^Started Winter advisory dinner\. Festival Chorus faculty are seated: they eat early only at Candlelight\.$/);
+  assert.equal(r.state.event.seatChorus, true);
+  r = ok(b.api('newMeal', { name: 'Sit-down lunch', date: '2027-02-02', from: '' }));
+  assert.equal(r.state.event.seatChorus, true, 'from the usual settings too');
+  r = ok(b.api('newMeal', { name: 'Candlelight 2027', date: '2027-12-14', from: candlelight }));
+  assert.equal(r.state.event.seatChorus, false, 'Candlelight again leaves them out');
+  assert.doesNotMatch(r.message, /Chorus/);
+  assert.equal(SMMeals.isCandlelight('Candle light dinner'), true);
+  assert.equal(SMMeals.isCandlelight('Winter advisory dinner'), false);
+});
+
+test('the year view names the meal a same-tables lunch copied', () => {
+  const b = webApp();
+  sort(b);
+  saveToYear(b);
+  const id = SMMeals.id('Candlelight', '2026-12-15');
+  ok(b.api('newMeal', { name: 'Lunch rotation 1', date: '2027-01-05', from: id, sameTables: id }));
+  sort(b);
+  saveToYear(b);
+  const y = ok(b.api('year')).year;
+  assert.equal(y.meals[0].name, 'Lunch rotation 1');
+  assert.match(y.meals[0].about, /^Same tables as Candlelight · 46 tables · 10 seats at each$/);
+  assert.doesNotMatch(y.meals[1].about, /^Same tables/, 'Candlelight itself says how it was sorted');
 });
 
 test('"Same tables as" the meal in progress works when New meal saves it first', () => {
