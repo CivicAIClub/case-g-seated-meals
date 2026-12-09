@@ -1,14 +1,19 @@
-/** @OnlyCurrentDoc */
 /*
  * Seated Meals: the Google Sheets side.
  *
- * The menu, what each menu item does, the dashboard's side of the script, reading the tabs and
- * every write. This is the only file that touches SpreadsheetApp. The seating itself is in the
- * core files (SMRead, SMHistory, SMSeat, SMOutput, SMPractice, SMPanel), which never call Sheets.
+ * The menu, what each menu item does, the dashboard's side of the script (its own web page, and
+ * SM_api, the one function the page calls), reading the tabs and every write. This is the only
+ * file that touches SpreadsheetApp. The seating itself is in the core files (SMRead, SMHistory,
+ * SMSeat, SMOutput, SMPractice, SMPanel), which never call Sheets.
  *
  * Every write goes through the helpers near the bottom, and each one throws on a tab it isn't for,
  * so the program can never write to the tabs people fill in (Students, Faculty, Faculty list,
  * Past event). Only Make practice data writes those, through its own helper.
+ *
+ * The dashboard is a web app made from this same script: Execute as "User accessing the web app",
+ * for people in the school's domain. Each person acts with their own Google permissions, so only
+ * people who can edit the spreadsheet can see or change anything. A web app has no "active"
+ * spreadsheet, so smBook_() opens it by the ID that every menu item saves.
  */
 
 var SM_SETUP_TABS = ['Event', 'Rules', 'Tables', 'Not attending', 'Locked seats', 'Seating history', 'Waiter history'];
@@ -20,11 +25,20 @@ var SM_SETTINGS_TABS = ['Event', 'Rules', 'Tables'];
 var SM_RESULT_TABS = ['SM Check', 'SM Needs you', 'SM Run log'];
 var SM_READ_TABS = ['Event', 'Rules', 'Tables', 'Students', 'Faculty', 'Faculty list', 'Not attending', 'Locked seats', 'Seating history', 'Waiter history', 'SM Seating', 'Past event'];
 
+// The one Script Property: the main spreadsheet's ID, so the web app knows which file to open.
+var SM_BOOK_KEY = 'SM_SPREADSHEET_ID';
+// How long a write waits for someone else's to finish before giving up, and what it says then.
+var SM_LOCK_WAIT_MS = 10000;
+var SM_BUSY = 'Someone else is sorting right now. Try again in a minute.';
+// Size of the dashboard when it opens inside the spreadsheet instead of in its own tab.
+var SM_DIALOG_SIZE = [1080, 680];
+
 // ---------- Menu ----------
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Seated Meals')
     .addItem('Open dashboard', 'SM_openDashboard')
+    .addItem('Get the dashboard link', 'SM_getDashboardLink')
     .addSeparator()
     .addItem('Sort', 'SM_sort')
     .addItem('Sort again with a new shuffle', 'SM_sortAgain')
@@ -39,43 +53,24 @@ function onOpen() {
 
 function SM_sort() { smRun_(function () { return smSort_(false); }); }
 function SM_sortAgain() { smRun_(function () { return smSort_(true); }); }
-function SM_checkAgain() { smRun_(smCheckAgain_); }
+function SM_checkAgain() { smRun_(function () { smEnsureSetup_(); return smWithLock_(smCheckAgain_); }); }
 function SM_saveToHistory() { smRun_(smSaveToHistory_); }
 function SM_addPastEvent() { smRun_(smAddPastEvent_); }
-function SM_makePracticeData() { smRun_(smMakePracticeData_); }
+function SM_makePracticeData() { smRun_(function () { return smWithLock_(smMakePracticeData_); }); }
 
-// Runs one menu item and shows its finish message, or what stopped it and what to do next.
+// Runs one menu item and shows its finish message, or what stopped it and what to do next. Every
+// menu item first saves this spreadsheet's ID, so the dashboard's own link can find it.
 function smRun_(action) {
   var ui = SpreadsheetApp.getUi();
+  SM_BOOK_CACHE = null;
   try {
+    smRememberBook_();
     var message = action();
     if (message) ui.alert('Seated Meals', message, ui.ButtonSet.OK);
   } catch (e) {
-    ui.alert('Seated Meals stopped', (e && e.message ? e.message : String(e)) + '\n\nFix the problem above, then run the menu item again.', ui.ButtonSet.OK);
+    if (e && e.busy) ui.alert('Seated Meals', SM_BUSY, ui.ButtonSet.OK);
+    else ui.alert('Seated Meals stopped', smMessage_(e) + '\n\nFix the problem above, then run the menu item again.', ui.ButtonSet.OK);
   }
-}
-
-// ---------- Reading ----------
-
-// Every tab the program reads, each with one getValues. A missing tab is null. The dashboard also
-// reads the result tabs (more), to show the last Sort.
-function smReadTabs_(more) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet(), tabs = {};
-  SM_READ_TABS.concat(more || []).forEach(function (name) {
-    var s = ss.getSheetByName(name);
-    tabs[name] = s && s.getLastRow() > 0 ? s.getDataRange().getValues() : null;
-  });
-  return tabs;
-}
-// Creates any missing setup tab with its defaults. Existing tabs are never touched.
-function smEnsureSetup_() {
-  var defaults = SMRead.setupDefaults();
-  SM_SETUP_TABS.forEach(function (name) { createTabOnce_(name, defaults[name]); });
-}
-function smHasData_(name) {
-  var s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
-  if (!s || s.getLastRow() === 0) return false;
-  return s.getDataRange().getValues().some(function (row) { return row.some(function (v) { return String(v).trim() !== ''; }); });
 }
 function smAsk_(question, buttons) {
   var ui = SpreadsheetApp.getUi();
@@ -87,24 +82,116 @@ function smPrompt_(title, question) {
   if (r.getSelectedButton() !== ui.Button.OK) return null;
   return String(r.getResponseText()).trim();
 }
+
+// ---------- Which spreadsheet ----------
+
+// The main spreadsheet for this run. From the menu it is the open spreadsheet. In the web app there
+// is none, so it is opened by the ID in Script Properties, with the signed-in person's own access.
+// Cached for one run; every entry point (smRun_, SM_api, doGet) clears the cache first.
+var SM_BOOK_CACHE = null;
+function smBook_() {
+  if (SM_BOOK_CACHE) return SM_BOOK_CACHE;
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) {
+    var id = PropertiesService.getScriptProperties().getProperty(SM_BOOK_KEY);
+    if (!id) throw smError_('notLinked', 'This dashboard isn\'t connected to a spreadsheet yet. Open the Seated Meals spreadsheet and choose Seated Meals > Get the dashboard link.');
+    try { ss = SpreadsheetApp.openById(id); } catch (e) { throw smError_('noAccess', smMessage_(e)); }
+  }
+  SM_BOOK_CACHE = ss;
+  return ss;
+}
+// Saves the open spreadsheet's ID (the only Script Property the program keeps). Menu items only.
+function smRememberBook_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) return;
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty(SM_BOOK_KEY) !== ss.getId()) props.setProperty(SM_BOOK_KEY, ss.getId());
+}
+// Opens the spreadsheet and reads its name, which fails for someone who can't open it. Returns
+// null when it worked, or what to tell the person.
+function smAccessProblem_() {
+  try { smBook_().getName(); return null; } catch (e) { return smAccessMessage_(e); }
+}
+function smAccessMessage_(e) {
+  if (e && e.kind === 'notLinked') return e.message;
+  return 'This Google account can\'t open the Seated Meals spreadsheet. Ask Mr. Gibbs to share it with you, with edit access, then reload this page.';
+}
+
+// ---------- Small helpers ----------
+
+function smError_(kind, message) { var e = new Error(message); e.kind = kind; return e; }
+function smMessage_(e) {
+  var text = e && e.message ? e.message : String(e);
+  if (/you do not have permission|access denied|PERMISSION_DENIED/i.test(text)) return 'This Google account can open the spreadsheet but can\'t change it. Ask Mr. Gibbs for edit access.';
+  return text;
+}
 function smNow_() { return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'); }
+// The signed-in person's email, or '' when Google doesn't say.
+function smUserEmail_() {
+  try { return String(Session.getActiveUser().getEmail() || ''); } catch (e) { return ''; }
+}
+// What goes in SM Run log's "Who and why": the signed-in person's email, then their note.
+function smWho_(note) {
+  var email = smUserEmail_(), text = String(note || '').trim();
+  if (email && text) return email + ' · ' + text;
+  return email || text || 'Someone signed in (Google didn\'t say who)';
+}
+function smWebAppUrl_() {
+  try { return String(ScriptApp.getService().getUrl() || ''); } catch (e) { return ''; }
+}
+
+// Runs fn while holding the script lock, so two people can't write at once. A second person waits
+// up to SM_LOCK_WAIT_MS, then gets SM_BUSY. Nested calls in one run share the lock.
+var SM_LOCKED = false;
+function smWithLock_(fn) {
+  if (SM_LOCKED) return fn();
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(SM_LOCK_WAIT_MS)) { var e = new Error(SM_BUSY); e.busy = true; throw e; }
+  SM_LOCKED = true;
+  try { return fn(); } finally { SM_LOCKED = false; lock.releaseLock(); }
+}
+
+// ---------- Reading ----------
+
+// Every tab the program reads, each with one getValues. A missing tab is null. The dashboard also
+// reads the result tabs (more), to show the last Sort.
+function smReadTabs_(more) {
+  var ss = smBook_(), tabs = {};
+  SM_READ_TABS.concat(more || []).forEach(function (name) {
+    var s = ss.getSheetByName(name);
+    tabs[name] = s && s.getLastRow() > 0 ? s.getDataRange().getValues() : null;
+  });
+  return tabs;
+}
+// Creates any missing setup tab with its defaults. Existing tabs are never touched.
+function smEnsureSetup_() {
+  var ss = smBook_(), missing = SM_SETUP_TABS.filter(function (name) { return !ss.getSheetByName(name); });
+  if (!missing.length) return;
+  var defaults = SMRead.setupDefaults();
+  smWithLock_(function () { missing.forEach(function (name) { createTabOnce_(name, defaults[name]); }); });
+}
+function smHasData_(name) {
+  var s = smBook_().getSheetByName(name);
+  if (!s || s.getLastRow() === 0) return false;
+  return s.getDataRange().getValues().some(function (row) { return row.some(function (v) { return String(v).trim() !== ''; }); });
+}
 
 // ---------- Sort ----------
 
 function smSort_(newShuffle) {
   var ui = SpreadsheetApp.getUi(), label = newShuffle ? 'Sort again' : 'Sort';
   smEnsureSetup_();
-  if (SpreadsheetApp.getActiveSpreadsheet().getSheetByName('SM Seating')) {
+  if (smBook_().getSheetByName('SM Seating')) {
     var ok = smAsk_('This replaces SM Seating and the shared tabs, including changes made by hand. Rows in Locked seats stay put. Continue?', ui.ButtonSet.OK_CANCEL);
     if (ok !== ui.Button.OK) return label + ' cancelled. Nothing changed.';
   }
   var who = smPrompt_(label, 'Who is running this, and why? (goes in SM Run log)');
   if (who === null) return label + ' cancelled. Nothing changed.';
   if (who === '') return label + ' needs an answer to "Who is running this, and why?" for SM Run log. Nothing changed; run it again and type a short answer.';
-  return smSortNow_(who, newShuffle);
+  return smWithLock_(function () { return smSortNow_(smWho_(who), newShuffle); });
 }
-// The sort itself, once someone has said who is running it: reads the tabs, seats everyone,
-// rewrites the SM tabs and adds a line to SM Run log. The menu and the dashboard both end here.
+// The sort itself: reads the tabs, seats everyone, rewrites the SM tabs and adds a line to SM Run
+// log. The menu and the dashboard both end here, inside the lock.
 function smSortNow_(who, newShuffle) {
   var tabs = smReadTabs_(), model = SMRead.readWorkbook(tabs);
   if (newShuffle) {
@@ -120,75 +207,113 @@ function smSortNow_(who, newShuffle) {
 // ---------- Check again ----------
 
 function smCheckAgain_() {
-  smEnsureSetup_();
   var tabs = smReadTabs_(), model = SMRead.readWorkbook(tabs), seating = SMRead.readSeating(tabs['SM Seating']);
   var result = SMSeat.checkAgain(model, seating), out = SMOutput.allTabs(model, result, false);
   SMOutput.TAB_ORDER.forEach(function (name) { if (out[name]) writeTab_(name, out[name]); });
   return SMOutput.checkMessage(result);
 }
 
-// ---------- Dashboard ----------
+// ---------- The dashboard: its own link, and inside the spreadsheet ----------
 
-// Opens the dashboard: one page for this dinner's choices and the last result. It stays open
-// beside the spreadsheet, and it reads and saves the same Event, Rules and Tables tabs.
+// The web app. Anyone in the school's domain can open the link, but the page only works for people
+// who can open the spreadsheet; everyone else gets a short page saying whom to ask.
+function doGet() {
+  SM_BOOK_CACHE = null;
+  var problem = smAccessProblem_();
+  if (problem) return smPage_({ where: 'web', mode: 'access', message: problem, email: smUserEmail_() });
+  return smPage_({ where: 'web', mode: 'app' });
+}
+
+// From the menu. When the web app exists, a box offers to open it in its own tab (a browser only
+// opens a new tab after a click), or to use it right there. Otherwise the page opens in the box.
 function SM_openDashboard() {
   smRun_(function () {
     smEnsureSetup_();
-    SpreadsheetApp.getUi().showModelessDialog(smDashboardPage_(), 'Seated Meals');
+    var url = smWebAppUrl_();
+    var page = smPage_({ where: 'dialog', mode: url ? 'open' : 'app', url: url }).setWidth(SM_DIALOG_SIZE[0]).setHeight(SM_DIALOG_SIZE[1]);
+    SpreadsheetApp.getUi().showModelessDialog(page, 'Seated Meals');
   });
 }
-// The page comes from the paste file (SM_DASHBOARD_HTML, put there by npm run bundle). A project
-// that has the files one by one has it as an HTML file named Dashboard instead.
-function smDashboardPage_() {
-  var page = typeof SM_DASHBOARD_HTML === 'string' ? HtmlService.createHtmlOutput(SM_DASHBOARD_HTML) : HtmlService.createHtmlOutputFromFile('Dashboard');
-  return page.setWidth(1040).setHeight(620);
+// Shows the web app's link to bookmark or send. The ID is saved by smRun_ first.
+function SM_getDashboardLink() {
+  smRun_(function () {
+    smEnsureSetup_();
+    var url = smWebAppUrl_();
+    if (!url) {
+      return 'The dashboard doesn\'t have its own link yet. Someone who can edit the script sets it up once: Extensions > Apps Script > Deploy > New deployment > ' +
+        'Web app. Execute as: User accessing the web app. Who has access: Anyone within your school. Deploy, then choose this menu item again.';
+    }
+    SpreadsheetApp.getUi().showModalDialog(smPage_({ where: 'dialog', mode: 'link', url: url }).setWidth(560).setHeight(300), 'The dashboard link');
+  });
 }
 
-// The functions below are what the page calls. Each takes and returns text (JSON), and each
-// answers { state } on success, { problems: [...] } when what the page sent can't be saved, or
-// { stopped: '...' } when the spreadsheet has a problem a person has to fix first.
-function SM_dashLoad() { return smDash_(function () { return {}; }); }
-function SM_dashSave(json) {
-  return smDash_(function () {
-    var saved = smDashSave_(JSON.parse(json).settings);
-    return saved.problems.length ? { problems: saved.problems } : { message: saved.count ? 'Saved.' : 'Nothing to save.' };
-  });
+// The page, from the paste file (SM_DASHBOARD_HTML, put there by npm run bundle). Where it runs and
+// what it shows first ride along as attributes on its body tag.
+function smPage_(o) {
+  if (typeof SM_DASHBOARD_HTML !== 'string') throw new Error('The dashboard page is missing. Paste the whole of SeatedMeals.gs into Code.gs again.');
+  var attrs = ' data-where="' + smAttr_(o.where) + '" data-mode="' + smAttr_(o.mode || 'app') + '"';
+  if (o.url) attrs += ' data-url="' + smAttr_(o.url) + '"';
+  if (o.message) attrs += ' data-message="' + smAttr_(o.message) + '"';
+  if (o.email) attrs += ' data-email="' + smAttr_(o.email) + '"';
+  var page = HtmlService.createHtmlOutput(SM_DASHBOARD_HTML.replace('<body data-where="web">', '<body' + attrs + '>')).setTitle('Seated Meals');
+  if (o.where === 'web') page.addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  return page;
 }
-function SM_dashSort(json) {
-  return smDash_(function () {
-    var input = JSON.parse(json), who = String(input.who || '').trim();
-    if (who === '') return { problems: ['Type your name and why first. It goes in SM Run log.'] };
-    if (SpreadsheetApp.getActiveSpreadsheet().getSheetByName('SM Seating') && !input.replace) return { confirm: true };
-    var saved = smDashSave_(input.settings);
-    if (saved.problems.length) return { problems: saved.problems };
-    return { message: smSortNow_(who, !!input.newShuffle) };
-  });
+function smAttr_(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; });
 }
-function SM_dashCheck(json) {
-  return smDash_(function () {
-    var saved = smDashSave_(JSON.parse(json).settings);
-    if (saved.problems.length) return { problems: saved.problems };
-    return { message: smCheckAgain_() };
-  });
-}
-// Shows one of the spreadsheet's own tabs behind the dashboard.
-function SM_dashShowTab(json) {
-  var name = String(JSON.parse(json).name || ''), ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (SM_READ_TABS.concat(SMOutput.TAB_ORDER, SM_RESULT_TABS).indexOf(name) < 0) return JSON.stringify({ stopped: 'The dashboard can\'t open "' + name + '".' });
-  var s = ss.getSheetByName(name);
-  if (!s) return JSON.stringify({ stopped: 'There is no ' + name + ' tab yet.' });
-  ss.setActiveSheet(s);
-  return JSON.stringify({});
-}
-// Runs one dashboard action and adds what the spreadsheet says now. A problem a person can fix
-// comes back as { stopped }, with the settings still shown, never as a bare error.
-function smDash_(action) {
-  var out;
-  smEnsureSetup_();
-  try { out = action(); } catch (e) { out = { stopped: (e && e.message ? e.message : String(e)) }; }
-  out.state = SMPanel.state(smReadTabs_(SM_RESULT_TABS));
+
+// ---------- SM_api: the one function the page calls ----------
+
+// Every action the page can ask for. run(input) gets what the page sent and returns an object with
+// at most one of: message (it worked), problems (what the page sent can't be saved), confirm (ask
+// the person first, then send again with replace: true). write: true runs it inside the script lock.
+// Tasks 2 and 3 add their actions in their sections below, as SM_ACTIONS.name = { write, run }.
+var SM_ACTIONS = {
+  load: { write: false, run: function () { return {}; } },
+  saveSettings: { write: true, run: smApiSave_ },
+  sort: { write: true, run: function (input) { return smApiSort_(input, false); } },
+  shuffle: { write: true, run: function (input) { return smApiSort_(input, true); } },
+  checkAgain: { write: true, run: smApiCheck_ },
+  showTab: { write: false, run: smApiShowTab_ }
+};
+// More of what the page gets with every answer. Tasks 2 and 3 push a function (tabs, state) that
+// adds a key to state. tabs has SM_READ_TABS and SM_RESULT_TABS; push a tab name onto
+// SM_RESULT_TABS to have it read too.
+var SM_STATE_PARTS = [];
+
+// Takes the action's name and its input as text (JSON), and answers with text (JSON): always
+// { state } (everything the page shows) plus what the action returned, or { stopped } with what a
+// person has to fix, or { noAccess } when this account can't open the spreadsheet. Never throws.
+function SM_api(action, json) {
+  SM_BOOK_CACHE = null;
+  var step = Object.prototype.hasOwnProperty.call(SM_ACTIONS, action) ? SM_ACTIONS[action] : null, input, out;
+  if (!step) return JSON.stringify({ stopped: 'The page asked for "' + action + '", which this script doesn\'t have. Reload the page; if it happens again, the script needs pasting again.' });
+  try { input = json ? JSON.parse(json) : {}; } catch (e) { return JSON.stringify({ stopped: 'The page sent something the script couldn\'t read. Reload the page.' }); }
+  var problem = smAccessProblem_();
+  if (problem) return JSON.stringify({ noAccess: problem, email: smUserEmail_() });
+  try {
+    smEnsureSetup_();
+    out = step.write ? smWithLock_(function () { return step.run(input); }) : step.run(input);
+  } catch (e) {
+    out = { stopped: e && e.busy ? SM_BUSY : smMessage_(e) };
+    if (e && e.busy) out.busy = true;
+  }
+  out.state = smState_();
   return JSON.stringify(out);
 }
+
+// Everything the page shows: the settings and last result (SMPanel.state), who is signed in, the
+// spreadsheet's name, link and tab IDs (so the page can link to a tab), and what tasks add.
+function smState_() {
+  var ss = smBook_(), tabs = smReadTabs_(SM_RESULT_TABS), state = SMPanel.state(tabs), ids = {};
+  ss.getSheets().forEach(function (s) { ids[s.getName()] = s.getSheetId(); });
+  state.user = SMPanel.user(smUserEmail_());
+  state.book = { name: ss.getName(), url: ss.getUrl(), tabs: ids };
+  SM_STATE_PARTS.forEach(function (add) { add(tabs, state); });
+  return state;
+}
+
 // Saves what the page shows into Event, Rules and Tables. Returns { problems, count }.
 function smDashSave_(settings) {
   var e = SMPanel.edits(smReadTabs_(), settings);
@@ -196,26 +321,77 @@ function smDashSave_(settings) {
   SM_SETTINGS_TABS.forEach(function (name) { setSettings_(name, e.tabs[name]); });
   return { problems: [], count: SMPanel.editCount(e) };
 }
+function smApiSave_(input) {
+  var saved = smDashSave_(input.settings);
+  return saved.problems.length ? { problems: saved.problems } : { message: saved.count ? 'Saved' : 'Nothing to save' };
+}
+// Sort or Shuffle: saves the settings, then sorts. A seating that already exists is replaced only
+// when the page says replace: true, after asking the person.
+function smApiSort_(input, newShuffle) {
+  if (smBook_().getSheetByName('SM Seating') && !input.replace) return { confirm: 'replace' };
+  var saved = smDashSave_(input.settings);
+  if (saved.problems.length) return { problems: saved.problems };
+  return { message: smSortNow_(smWho_(input.note), newShuffle) };
+}
+function smApiCheck_(input) {
+  var saved = smDashSave_(input.settings);
+  if (saved.problems.length) return { problems: saved.problems };
+  return { message: smCheckAgain_() };
+}
+// Inside the spreadsheet, shows one of its tabs behind the dashboard. (In the page's own tab, the
+// page links to the tab instead.)
+function smApiShowTab_(input) {
+  var name = String(input.name || ''), ss = smBook_();
+  if (SM_READ_TABS.concat(SMOutput.TAB_ORDER, SM_RESULT_TABS).indexOf(name) < 0) return { stopped: 'The dashboard can\'t open "' + name + '".' };
+  var s = ss.getSheetByName(name);
+  if (!s) return { stopped: 'There is no ' + name + ' tab yet.' };
+  ss.setActiveSheet(s);
+  return {};
+}
+
+// ======== Task 2: a meal (Set up, People, Seating) ========
+// Handlers for Not coming, pasted lists, moves and keep in place, and the People summary go here,
+// each added as SM_ACTIONS.name = { write: true or false, run: function (input) { ... } }.
+// ======== End of Task 2 ========
+
+// ======== Task 3: lists, the year, and moving between meals ========
+// Handlers for Make the lists, Save this meal to the year, New meal and the year view go here,
+// each added as SM_ACTIONS.name = { write: true or false, run: function (input) { ... } }.
+// ======== End of Task 3 ========
 
 // ---------- History ----------
 
-// Asks before replacing rows of an event already in history. Returns false if the person says no.
-function smReplaceIfSaved_(eventName, date) {
-  var ui = SpreadsheetApp.getUi(), tabs = smReadTabs_(), ev = SMRead.readEvent(tabs['Event']);
+// True when Seating history or Waiter history already has rows for this event.
+function smHistoryHas_(eventName, date) {
+  var tabs = smReadTabs_(), ev = SMRead.readEvent(tabs['Event']);
   var seats = SMRead.readSeatingHistory(tabs['Seating history'], ev), waits = SMRead.readWaiterHistory(tabs['Waiter history'], ev);
-  if (!SMHistory.hasEvent(seats, eventName, date) && !SMHistory.hasEvent(waits, eventName, date)) return true;
-  var answer = smAsk_('History already has ' + eventName + ' on ' + date + '. Replace those rows with this list?', ui.ButtonSet.YES_NO);
-  if (answer !== ui.Button.YES) return false;
+  return SMHistory.hasEvent(seats, eventName, date) || SMHistory.hasEvent(waits, eventName, date);
+}
+// Removes an event's rows from both history tabs, after the person agreed to replace them.
+function smRemoveFromHistory_(eventName, date) {
+  var tabs = smReadTabs_();
   rewriteHistory_('Seating history', SMHistory.withoutEvent('Seating history', tabs['Seating history'], eventName, date));
   rewriteHistory_('Waiter history', SMHistory.withoutEvent('Waiter history', tabs['Waiter history'], eventName, date));
-  return true;
+}
+// Asks before replacing rows of an event already in history. Returns false if the person says no.
+function smAskReplace_(eventName, date) {
+  if (!smHistoryHas_(eventName, date)) return true;
+  var ui = SpreadsheetApp.getUi();
+  return smAsk_('History already has ' + eventName + ' on ' + date + '. Replace those rows with this list?', ui.ButtonSet.YES_NO) === ui.Button.YES;
 }
 
 function smSaveToHistory_() {
   smEnsureSetup_();
+  var ev = SMRead.readEvent(smReadTabs_()['Event']);
+  if (!smAskReplace_(ev.name, ev.date)) return 'Nothing saved. History still has the earlier rows for ' + ev.name + ' on ' + ev.date + '.';
+  return smWithLock_(smSaveToHistoryNow_);
+}
+// Saves SM Seating to the history tabs as this event, replacing any earlier rows for it. Call it
+// inside the lock, after the person said yes to replacing.
+function smSaveToHistoryNow_() {
   var tabs = smReadTabs_(), ev = SMRead.readEvent(tabs['Event']), seating = SMRead.readSeating(tabs['SM Seating']);
   var rows = SMHistory.rowsToSave(seating, ev.name, ev.date);
-  if (!smReplaceIfSaved_(ev.name, ev.date)) return 'Nothing saved. History still has the earlier rows for ' + ev.name + ' on ' + ev.date + '.';
+  if (smHistoryHas_(ev.name, ev.date)) smRemoveFromHistory_(ev.name, ev.date);
   if (rows.seats.length) appendRows_('Seating history', rows.seats);
   if (rows.waiters.length) appendRows_('Waiter history', rows.waiters);
   return 'Saved ' + rows.seats.length + ' seats and ' + rows.waiters.length + ' waiters to history. The next Sort will use them.';
@@ -234,10 +410,13 @@ function smAddPastEvent_() {
   var model = SMRead.readWorkbook(tabs), past = SMRead.readPastEvent(tabs['Past event'], model.event);
   var res = SMHistory.matchPastEvent(past, model.students, model.adults);
   var rows = SMHistory.pastRows(res.matched, name, date);
-  if (!smReplaceIfSaved_(name, date)) return 'Nothing added. History still has the earlier rows for ' + name + ' on ' + date + '.';
-  if (rows.seats.length) appendRows_('Seating history', rows.seats);
-  if (rows.waiters.length) appendRows_('Waiter history', rows.waiters);
-  writeTab_('SM Needs you', SMOutput.needsTab(res.needs));
+  if (!smAskReplace_(name, date)) return 'Nothing added. History still has the earlier rows for ' + name + ' on ' + date + '.';
+  smWithLock_(function () {
+    if (smHistoryHas_(name, date)) smRemoveFromHistory_(name, date);
+    if (rows.seats.length) appendRows_('Seating history', rows.seats);
+    if (rows.waiters.length) appendRows_('Waiter history', rows.waiters);
+    writeTab_('SM Needs you', SMOutput.needsTab(res.needs));
+  });
   return SMOutput.pastEventMessage(res, past.length, name, date);
 }
 
@@ -271,7 +450,7 @@ function makeRoom_(s, lastRow, lastColumn) {
 // setValues, bolds the header and any section rows, and freezes the header.
 function writeTab_(name, tab) {
   if (String(name).indexOf('SM ') !== 0 || name === 'SM Run log') throw new Error('writeTab_ only writes SM tabs other than SM Run log, not "' + name + '".');
-  var ss = SpreadsheetApp.getActiveSpreadsheet(), s = ss.getSheetByName(name) || ss.insertSheet(name);
+  var ss = smBook_(), s = ss.getSheetByName(name) || ss.insertSheet(name);
   var grid = SMOutput.grid(tab.rows);
   s.clearContents();
   s.clearFormats();
@@ -287,7 +466,7 @@ function writeTab_(name, tab) {
 // Creates a setup tab with its default rows. Does nothing if the tab exists.
 function createTabOnce_(name, rows) {
   if (SM_SETUP_TABS.indexOf(name) < 0) throw new Error('createTabOnce_ only creates setup tabs, not "' + name + '".');
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = smBook_();
   if (ss.getSheetByName(name)) return false;
   var s = ss.insertSheet(name), grid = SMOutput.grid(rows);
   makeRoom_(s, grid.length, grid[0].length);
@@ -300,7 +479,7 @@ function createTabOnce_(name, rows) {
 // Adds rows at the bottom of a history tab or SM Run log. Creates the tab with its header if missing.
 function appendRows_(name, rows) {
   if (SM_APPEND_TABS.indexOf(name) < 0) throw new Error('appendRows_ only adds to Seating history, Waiter history and SM Run log, not "' + name + '".');
-  var ss = SpreadsheetApp.getActiveSpreadsheet(), s = ss.getSheetByName(name);
+  var ss = smBook_(), s = ss.getSheetByName(name);
   if (!s) {
     s = ss.insertSheet(name);
     var header = name === 'SM Run log' ? SMOutput.RUN_LOG_HEADERS : SMRead.setupDefaults()[name][0];
@@ -319,7 +498,7 @@ function appendRows_(name, rows) {
 // time history rows are removed.
 function rewriteHistory_(name, rows) {
   if (SM_HISTORY_TABS.indexOf(name) < 0) throw new Error('rewriteHistory_ only rewrites Seating history and Waiter history, not "' + name + '".');
-  var s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  var s = smBook_().getSheetByName(name);
   if (!s) throw new Error('There is no ' + name + ' tab.');
   var grid = SMOutput.grid(rows);
   s.clearContents();
@@ -332,7 +511,7 @@ function rewriteHistory_(name, rows) {
 // Sets one value in the Event tab (Seed for Sort again, Season for practice data). Adds the row if missing.
 function setEventValue_(key, value) {
   if (key !== 'Seed' && key !== 'Season') throw new Error('setEventValue_ only sets Seed or Season, not "' + key + '".');
-  var s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Event');
+  var s = smBook_().getSheetByName('Event');
   if (!s) throw new Error('There is no Event tab.');
   var values = s.getDataRange().getValues(), c = SMRead.columnsOf('Event', values, null);
   for (var i = 1; i < values.length; i++) {
@@ -346,7 +525,7 @@ function setEventValue_(key, value) {
 // uses it, to save what a person picked there. Cells it isn't told about are left alone.
 function setSettings_(name, edit) {
   if (SM_SETTINGS_TABS.indexOf(name) < 0) throw new Error('setSettings_ only writes Event, Rules and Tables, not "' + name + '".');
-  var s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  var s = smBook_().getSheetByName(name);
   if (!s) throw new Error('There is no ' + name + ' tab.');
   edit.cells.forEach(function (c) { s.getRange(c.row, c.col).setValue(SMOutput.safeCell(c.value)); });
   if (!edit.append.length) return;
@@ -359,7 +538,7 @@ function setSettings_(name, edit) {
 // overwrite real data.
 function writePracticeTabs_(data) {
   if (smHasData_('Students') || smHasData_('Faculty')) throw new Error('Make practice data only runs in a spreadsheet whose Students and Faculty tabs are empty. Make a new blank spreadsheet for practice.');
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = smBook_();
   SM_PRACTICE_TABS.forEach(function (name) {
     var s = ss.getSheetByName(name) || ss.insertSheet(name), grid = SMOutput.grid(data.tabs[name]);
     s.clearContents();
@@ -370,3 +549,15 @@ function writePracticeTabs_(data) {
     s.setFrozenRows(1);
   });
 }
+
+// ======== Task 2 write helpers: rows in Not attending and Locked seats ========
+// addPeopleRows_(name, rows) and removePeopleRows_(name, rowNumbers) go here. Each refuses every
+// tab but Not attending and Locked seats. tests/safety.test.cjs already allows these two names.
+// ======== End of Task 2 write helpers ========
+
+// ======== Task 3 write helpers: SM Meals and the lists file ========
+// writeMealsTab_(rows) (only SM Meals) and writeListsFile_(fileId, name, tabs) go here.
+// writeListsFile_ is the only code that may call SpreadsheetApp.openById (besides smBook_) or
+// SpreadsheetApp.create, and it refuses any tab but the four shared ones. tests/safety.test.cjs
+// already allows these two names.
+// ======== End of Task 3 write helpers ========
