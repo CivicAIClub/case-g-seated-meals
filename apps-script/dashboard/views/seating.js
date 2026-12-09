@@ -11,23 +11,30 @@
 (function () {
   'use strict';
   var ui = SM.ui, esc = SM.esc;
-  var selected = null, found = null;
+  // The table open in the side panel (its ring stays on the map) and the person found by name.
+  // Both start over when another meal is in progress.
+  var selected = null, found = null, shownMeal = null;
 
   function tone(result) { return /^pass$/i.test(result) ? 'ok' : /^warning$/i.test(result) ? 'warn' : /^fail$/i.test(result) ? 'bad' : 'quiet'; }
   function seatedAt(last, num) { return last && last.tables[String(num)]; }
   function peopleAt(num) { return ((SM.state.seat && SM.state.seat.people) || []).filter(function (p) { return String(p.table) === String(num); }); }
 
   // Tables a check's details name ("table 12", "Tables 3 and 4"), with the worst result for each,
-  // so the map can put a dot where something is wrong.
+  // so the map can put a dot where something is wrong. A check that names more than a few tables
+  // is about the whole seating (the Together sort repeats tablemates on purpose, for example), so
+  // it is left off the map: a dot on every table helps nobody find the one to fix.
+  var MOST_FLAGGED = 6;
   function flagsFromChecks(last) {
     var flags = {};
     last.check.forEach(function (r) {
-      var t = tone(r.result);
+      var t = tone(r.result), named = [];
       if (t !== 'warn' && t !== 'bad') return;
       var m, re = /\btables?\s+((?:\d+(?:\s*(?:,|and|&)\s*)?)+)/gi;
       while ((m = re.exec(r.details || ''))) {
-        m[1].split(/\s*(?:,|and|&)\s*/).forEach(function (n) { if (n && flags[n] !== 'bad') flags[n] = t; });
+        m[1].split(/\s*(?:,|and|&)\s*/).forEach(function (n) { if (n && named.indexOf(n) < 0) named.push(n); });
       }
+      if (named.length > MOST_FLAGGED) return;
+      named.forEach(function (n) { if (flags[n] !== 'bad') flags[n] = t; });
     });
     return flags;
   }
@@ -46,10 +53,14 @@
   // ---------- Before the first Sort ----------
 
   function emptyState(state) {
-    var note = ui.field({ id: 'sort-note', label: 'Note for the run log (optional)', placeholder: 'For example: first try for Candlelight' });
+    var note = ui.field({ id: 'sort-note', label: 'Note (optional)', placeholder: 'For example: first try for Candlelight' }) +
+      '<p class="muted tiny">Kept with this sort in the spreadsheet\'s log.</p>';
+    var same = state.meal && state.meal.sameTables;
     return '<div class="card">' + ui.empty({
       art: 'table', title: 'Nobody is seated yet',
-      body: state.people ? SM.plural(state.people.total, 'person', 'people') + ' to seat at ' + SM.plural(state.people.tablesSet, 'table') + '. Sort uses the Set up choices, and you can move people by hand afterwards.' : 'Sort needs the student list first. Set up says what is missing.',
+      body: !state.people ? 'Sort needs the student list first. Set up says what is missing.'
+        : SM.plural(state.people.total, 'person', 'people') + ' to seat at ' + SM.plural(state.people.tablesSet, 'table') + '. ' +
+          (same ? 'Everyone who was at ' + same.name + ' keeps their table, and Sort picks the waiters again.' : 'Sort uses the Set up choices, and you can move people by hand afterwards.'),
       actions: ui.button('Sort', { kind: 'primary', size: 'large', action: 'sort', busy: SM.busy === 'sort', disabled: !state.people || !!SM.busy })
     }) + '<div class="seat-note">' + note + '</div></div>';
   }
@@ -61,16 +72,17 @@
     var line = SM.stats([[last.seated.students, 'students'], [last.seated.faculty, 'faculty'], last.seated.guests ? [last.seated.guests, last.seated.guests === 1 ? 'guest' : 'guests'] : null, [Object.keys(last.tables).length, 'tables']]);
     var result = need ? ui.badge(SM.plural(need, 'check') + ' need' + (need === 1 ? 's' : '') + ' a look', c.fail ? 'bad' : 'warn') : ui.badge(checks + ' of ' + checks + ' checks pass', 'ok');
     var handLine = [hand.moved ? SM.plural(hand.moved, 'person', 'people') + ' moved by hand' : '', hand.kept ? hand.kept + ' kept in place' : ''].filter(Boolean).join(' · ');
-    var buttons = '<div class="row-gap">' + ui.button('Check again', { kind: 'plain', action: 'checkAgain', busy: SM.busy === 'checkAgain', disabled: !!SM.busy, aria: 'Check again after changing SM Seating in the spreadsheet' }) + ui.button('Shuffle', { action: 'shuffle', busy: SM.busy === 'shuffle', disabled: !!SM.busy, aria: 'Shuffle: sort again with a different shuffle' }) +
+    var buttons = '<div class="row-gap">' + ui.button('Check again', { kind: 'plain', action: 'checkAgain', busy: SM.busy === 'checkAgain', disabled: !!SM.busy, aria: 'Check again after changing SM Seating in the spreadsheet', attrs: { title: 'After changing SM Seating in the spreadsheet' } }) +
+      ui.button('Shuffle', { action: 'shuffle', busy: SM.busy === 'shuffle', disabled: !!SM.busy, aria: 'Shuffle: sort again with a different shuffle' }) +
       ui.button('Sort again', { action: 'sort', busy: SM.busy === 'sort', disabled: !!SM.busy }) + '</div>';
+    var same = state.meal && state.meal.sameTables;
+    var meta = [last.run ? 'Sorted ' + SM.when(last.run.time) + ' by ' + last.run.who : '', same ? 'Same tables as ' + same.name : '', handLine].filter(Boolean).join(' · ');
     return '<div class="card"><div class="card-head seat-summary"><div class="row-gap">' + line + result + '</div>' + buttons + '</div>' +
-      '<p class="muted small seat-meta">' + (last.run ? 'Sorted ' + esc(last.run.time) + ' by ' + esc(last.run.who) : '') + (handLine ? (last.run ? ' · ' : '') + esc(handLine) : '') + '</p></div>';
+      '<p class="muted small seat-meta">' + esc(meta) + '</p></div>';
   }
 
   function findBox() {
-    return '<div class="field typeahead seat-find"><label class="label" for="find-person">Find a person</label>' +
-      '<input class="input" id="find-person" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="find-options" data-input="findType" placeholder="Type a name" value="' + esc(found ? found.name : '') + '">' +
-      '<ul class="options" id="find-options" role="listbox" aria-label="People who match" hidden></ul></div>';
+    return ui.combobox({ id: 'find-person', label: 'Find a person', hideLabel: true, placeholder: 'Find a person', input: 'findType', cls: 'seat-find', value: found ? found.name : undefined });
   }
 
   function roomCard(state, draft) {
@@ -85,13 +97,15 @@
 
   function checksCard(last) {
     var open = last.check.filter(function (r) { return tone(r.result) === 'warn' || tone(r.result) === 'bad'; });
+    var checked = last.check.filter(function (r) { return tone(r.result) !== 'quiet'; }), off = last.check.length - checked.length;
     var item = function (r) {
       var i = last.check.indexOf(r);
       return '<li><button type="button" class="list-row row-button" data-action="openCheck" data-check="' + i + '">' + ui.dot(tone(r.result)) +
         '<span class="main"><span class="title">' + esc(r.rule) + '</span></span><span class="aside">' + esc(r.result) + '</span>' + SM.icons.chevron + '</button></li>';
     };
     var body = open.length ? '<ul class="list">' + open.map(item).join('') + '</ul>' : '<p class="muted">Every check passes.</p>';
-    body += '<details class="seat-more"><summary class="btn btn-plain btn-small">All ' + last.check.length + ' checks' + SM.icons.chevron + '</summary><ul class="list">' + last.check.map(item).join('') + '</ul></details>';
+    body += '<details class="more"><summary class="btn btn-plain btn-small">All ' + checked.length + ' checks' + SM.icons.chevron + '</summary><ul class="list">' + checked.map(item).join('') + '</ul>' +
+      (off ? '<p class="muted small">' + (off === 1 ? '1 rule is' : off + ' rules are') + ' off, or not used for this kind of meal, so ' + (off === 1 ? 'it isn\'t' : 'they aren\'t') + ' checked.</p>' : '') + '</details>';
     return ui.card({ title: 'Checks', body: body });
   }
 
@@ -110,7 +124,7 @@
       return '<li class="list-row">' + ui.dot('warn') + '<div class="main"><div class="title">' + esc(n[1] || n[0]) + '</div><div class="meta">' + esc(n[2]) + '</div></div>' + needFix(n) + '</li>';
     }).join('') + '</ul>' +
       (last.needs.count > last.needs.first.length ? '<p class="muted small">And ' + (last.needs.count - last.needs.first.length) + ' more.</p>' : '') +
-      '<div class="seat-link">' + ui.tabLink('SM Needs you', 'Open all ' + last.needs.count + ' in SM Needs you', { size: 'small' }) + '</div>';
+      '<div class="more">' + ui.tabLink('SM Needs you', 'Open all ' + last.needs.count + ' in SM Needs you', { size: 'small' }) + '</div>';
     return ui.card({ title: 'Needs you', aside: ui.badge(String(last.needs.count), 'warn'), body: body });
   }
 
@@ -118,15 +132,15 @@
     var w = state.waiters;
     if (!w) return '';
     var forms = Object.keys(w.byForm).filter(function (f) { return w.byForm[f].waiters || w.byForm[f].assistants; });
-    var table = forms.length ? '<table class="seat-table"><thead><tr><th scope="col">Form</th><th scope="col" class="n">Waiters</th><th scope="col" class="n">Assistants</th></tr></thead><tbody>' +
-      forms.map(function (f) { return '<tr><td>' + ui.formChip(f) + '</td><td class="n">' + esc(w.byForm[f].waiters) + '</td><td class="n">' + esc(w.byForm[f].assistants) + '</td></tr>'; }).join('') + '</tbody></table>'
+    var table = forms.length ? '<table class="data-table"><thead><tr><th scope="col">Form</th><th scope="col">Waiters</th><th scope="col">Assistants</th></tr></thead><tbody>' +
+      forms.map(function (f) { return '<tr><th scope="row">' + ui.formChip(f) + '</th><td>' + esc(w.byForm[f].waiters) + '</td><td>' + esc(w.byForm[f].assistants) + '</td></tr>'; }).join('') + '</tbody></table>'
       : '<p class="muted">Nobody waits at this meal.</p>';
     var y = w.year, total = y.none + y.once + y.more || 1;
     var bar = '<div class="seat-bar" aria-hidden="true"><span style="width:' + (100 * y.none / total) + '%"></span><span style="width:' + (100 * y.once / total) + '%"></span><span style="width:' + (100 * y.more / total) + '%"></span></div>';
     return ui.card({
       title: 'Waiters',
-      body: '<h3 class="seat-sub">This meal</h3>' + table +
-        '<h3 class="seat-sub">The year so far, counting this meal</h3>' + bar +
+      body: '<h3 class="subhead">This meal</h3>' + table +
+        '<h3 class="subhead">The year so far, counting this meal</h3>' + bar +
         '<ul class="seat-key"><li><i class="k0"></i><b>' + esc(y.none) + '</b> haven\'t waited</li><li><i class="k1"></i><b>' + esc(y.once) + '</b> once</li><li><i class="k2"></i><b>' + esc(y.more) + '</b> twice or more</li></ul>'
     });
   }
@@ -163,8 +177,8 @@
     else {
       var adults = everyone.filter(function (p) { return p.kind === 'Faculty' || p.kind === 'Guest'; });
       var students = everyone.filter(function (p) { return p.kind !== 'Faculty' && p.kind !== 'Guest'; });
-      body = '<h3 class="seat-sub">Adults and guests</h3>' + (adults.length ? '<ul class="list">' + adults.map(personRow).join('') + '</ul>' : '<p class="muted small">No faculty at this table. Move one here from another table.</p>') +
-        '<h3 class="seat-sub">Students</h3><ul class="list">' + students.map(personRow).join('') + '</ul>';
+      body = '<h3 class="subhead">Adults and guests</h3>' + (adults.length ? '<ul class="list">' + adults.map(personRow).join('') + '</ul>' : '<p class="muted small">No faculty at this table. Move one here from another table.</p>') +
+        '<h3 class="subhead">Students</h3><ul class="list">' + students.map(personRow).join('') + '</ul>';
     }
     var n = everyone.length;
     SM.panel.open({ key: 'table-' + num, title: 'Table ' + num, sub: n + ' of ' + t.seats + ' seats' + (n > t.seats ? ' · ' + (n - t.seats) + ' too many' : '') + (t.row ? ' · row ' + t.row : ''), body: body });
@@ -173,7 +187,7 @@
     var r = SM.state.last.check[i];
     if (!r) return;
     var details = String(r.details || 'No details.').replace(/\.\s+(?=[A-Z])/g, '.\n').split('\n');
-    SM.panel.open({ key: 'check-' + i, title: r.rule, sub: r.result, body: '<div class="notice is-' + (tone(r.result) === 'ok' ? 'info' : tone(r.result)) + '">' + ui.dot(tone(r.result)) + '<div class="body">' +
+    SM.panel.open({ key: 'check-' + i, title: r.rule, sub: r.result, body: '<div class="notice is-' + tone(r.result) + '">' + ui.dot(tone(r.result)) + '<div class="body">' +
       details.map(function (d) { return '<p>' + esc(d) + '</p>'; }).join('') + '</div></div>' +
       '<p class="muted small" style="margin-top:var(--s4)">' + ui.tabLink('SM Check', 'Open SM Check', { size: 'small' }) + '</p>' });
   }
@@ -186,6 +200,8 @@
     label: 'Seating', step: 3,
     done: function (state) { return !!state.last && !state.last.counts.fail; },
     render: function (state, draft) {
+      var mealId = state.meal ? state.meal.id : '';
+      if (mealId !== shownMeal) { shownMeal = mealId; selected = null; found = null; }
       var head = '<div class="view-head"><div><h1 id="view-title">Seating</h1><p>Sort, look over the tables, and fix anything by hand.</p></div></div>';
       if (!state.last) return head + emptyState(state);
       return head + '<div class="stack">' + summary(state) + '<div class="grid-2"><div class="stack">' + roomCard(state, draft) + waitersCard(state) + '</div><div class="stack">' + checksCard(state.last) + needsCard(state.last) + '</div></div></div>' +
@@ -270,17 +286,6 @@
 
   // ---------- Find a person ----------
 
-  function findOptions(input, list) {
-    var box = document.getElementById('find-options');
-    if (!box) return;
-    if (!list.length) { box.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); return; }
-    box.innerHTML = list.map(function (p, i) {
-      return '<li role="option" id="find-opt-' + i + '" class="option" data-i="' + i + '" aria-selected="' + (i === 0 ? 'true' : 'false') + '"><span>' + esc(p.name) + '</span><span class="meta">Table ' + esc(p.table) + '</span></li>';
-    }).join('');
-    box.hidden = false;
-    input.setAttribute('aria-expanded', 'true');
-    input.setAttribute('aria-activedescendant', 'find-opt-0');
-  }
   var lastList = [];
   function pick(i) {
     var p = lastList[i];
@@ -293,64 +298,6 @@
   SM.onInput('findType', function (el) {
     if (!el.value.trim()) { found = null; }
     lastList = SM.suggest(el.value, (SM.state.seat && SM.state.seat.people) || [], 6);
-    findOptions(el, lastList);
+    ui.options(el, lastList.map(function (p) { return { text: p.name, meta: 'Table ' + p.table }; }), pick);
   });
-  document.addEventListener('keydown', function (ev) {
-    if (!ev.target || ev.target.id !== 'find-person') return;
-    var box = document.getElementById('find-options');
-    if (!box || box.hidden) return;
-    var opts = Array.prototype.slice.call(box.querySelectorAll('.option')), i = opts.findIndex(function (o) { return o.getAttribute('aria-selected') === 'true'; });
-    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-      ev.preventDefault();
-      var next = (i + (ev.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
-      opts.forEach(function (o, k) { o.setAttribute('aria-selected', k === next ? 'true' : 'false'); });
-      ev.target.setAttribute('aria-activedescendant', opts[next].id);
-    } else if (ev.key === 'Enter' && i >= 0) { ev.preventDefault(); pick(i); }
-    else if (ev.key === 'Escape') { box.hidden = true; ev.target.setAttribute('aria-expanded', 'false'); ev.stopPropagation(); }
-  });
-  document.addEventListener('mousedown', function (ev) {
-    var o = ev.target.closest && ev.target.closest('#find-options .option');
-    if (o) { ev.preventDefault(); pick(Number(o.getAttribute('data-i'))); }
-  });
-
-  // ---------- This screen's own styles (task 5 moves shared ones into styles.css) ----------
-  var css = document.createElement('style');
-  css.textContent =
-    '.seat-note { max-width: 360px; margin: 0 auto var(--s5); }' +
-    '.seat-summary { margin-bottom: 0; align-items: center; }' +
-    '.seat-meta { margin-top: var(--s2); }' +
-    '.seat-find { width: 240px; margin: 0; }' +
-    '.seat-find .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }' +
-    '.seat-more { margin-top: var(--s3); }' +
-    '.seat-more summary { list-style: none; }' +
-    '.seat-more summary::-webkit-details-marker { display: none; }' +
-    '.seat-more[open] summary .chev { transform: rotate(180deg); }' +
-    '.seat-link { margin-top: var(--s2); }' +
-    '.seat-sub { font-size: var(--text-13); font-weight: var(--semibold); color: var(--ink-2); margin: var(--s4) 0 var(--s2); }' +
-    '.seat-sub:first-child { margin-top: 0; }' +
-    '.row-button { width: 100%; background: none; border: 0; border-top: 1px solid var(--line); text-align: left; cursor: pointer; font: inherit; color: inherit; padding: var(--s3) var(--s2); border-radius: 0; }' +
-    'li:first-child > .row-button { border-top: 0; }' +
-    '.row-button:hover { background: var(--sunk); }' +
-    '.row-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }' +
-    '.row-button .chev { transform: rotate(-90deg); color: var(--ink-4); flex: none; }' +
-    '.seat-table { width: 100%; border-collapse: collapse; font-size: var(--text-13); }' +
-    '.seat-table th { text-align: left; font-weight: var(--medium); color: var(--ink-3); padding: var(--s1) 0; border-bottom: 1px solid var(--line); }' +
-    '.seat-table td { padding: var(--s2) 0; border-bottom: 1px solid var(--line); }' +
-    '.seat-table .n { text-align: right; font-variant-numeric: tabular-nums; width: 88px; }' +
-    '.seat-bar { display: flex; height: 8px; border-radius: var(--radius-pill); overflow: hidden; background: var(--sunk); }' +
-    '.seat-bar span:nth-child(1), .seat-key .k0 { background: var(--line-strong); }' +
-    '.seat-bar span:nth-child(2), .seat-key .k1 { background: var(--accent); }' +
-    '.seat-bar span:nth-child(3), .seat-key .k2 { background: var(--ink-2); }' +
-    '.seat-key { list-style: none; padding: 0; margin: var(--s3) 0 0; display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); color: var(--ink-2); font-size: var(--text-13); }' +
-    '.seat-key b { font-variant-numeric: tabular-nums; color: var(--ink); }' +
-    '.seat-key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: var(--s2); vertical-align: -1px; }' +
-    '.person-row { align-items: flex-start; }' +
-    '.person-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); }' +
-    '.person-row .meta { margin-top: var(--s1); }' +
-    '.person-row.is-found { background: var(--accent-soft); margin: 0 calc(-1 * var(--s3)); padding-left: var(--s3); padding-right: var(--s3); border-radius: var(--radius-sm); }' +
-    '.person-actions { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s2); }' +
-    '.select-small { height: 32px; font-size: var(--text-13); padding-top: 0; padding-bottom: 0; width: 170px; }' +
-    '.tbl.is-found { box-shadow: 0 0 0 3px var(--accent); }' +
-    '.badge.is-info { background: var(--accent-soft); color: var(--accent-hover); }';
-  document.head.appendChild(css);
 }());

@@ -1,9 +1,8 @@
 /*
  * Set up: how tables are built, which tables are set, what each table gets, who waits, the rules
- * in order, and the faculty switches. Every change saves a moment later (SM.edit).
- *
- * Owned by task 2. This first version (task 1) carries over everything the old in-sheet
- * dashboard could change, in the new look.
+ * in order, and the faculty switches. Every change saves a moment later (SM.edit), into the
+ * Event, Rules and Tables tabs. What is rarely changed (the meal's name and date, the season, the
+ * shuffle number) is under More settings.
  */
 (function () {
   'use strict';
@@ -27,12 +26,15 @@
   }
 
   function buildCard(state, draft) {
-    var e = draft.event;
+    var e = draft.event, same = state.meal && state.meal.sameTables;
+    // A lunch rotation: everyone keeps their table from an earlier meal, so the choice below only
+    // matters for anyone who wasn't there.
+    var note = same ? ui.notice({ tone: 'info', lines: ['Everyone who was at ' + same.name + ' keeps their table. Sort picks the waiters again, and seats anyone new the way you choose here.'] }) : '';
     var select = '<select class="select" id="together-by" data-change="togetherBy" aria-label="Keep together by"' + (e.sort !== 'Together' ? ' disabled' : '') + '>' +
       state.choices.together.map(function (t) { return '<option' + (t === e.togetherBy ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '</select>';
     return ui.card({
       title: 'How tables are built',
-      body: '<div class="choices" role="radiogroup" aria-label="How tables are built">' +
+      body: note + '<div class="choices" role="radiogroup" aria-label="How tables are built">' +
         ui.choice({ name: 'sort', value: 'Mixed', change: 'sort', on: e.sort === 'Mixed', title: 'Mix the forms', hint: 'Every table gets students from each form.' }) +
         ui.choice({ name: 'sort', value: 'Together', change: 'sort', on: e.sort === 'Together', title: 'Keep groups together', hint: 'A group shares a table, or neighboring tables if it is too big for one.', extra: select }) +
         '</div>'

@@ -10,14 +10,7 @@
   'use strict';
   var ui = SM.ui, esc = SM.esc;
 
-  // "2026-12-09 14:05" as "Wed, Dec 9 at 2:05 PM".
-  function when(t) {
-    var m = String(t || '').match(/^(\d{4}-\d{2}-\d{2})\s+(\d{1,2}):(\d{2})/);
-    if (!m) return SM.niceDate(t);
-    var h = +m[2], ampm = h < 12 ? 'AM' : 'PM';
-    return SM.niceDate(m[1]) + ' at ' + ((h % 12) || 12) + ':' + m[3] + ' ' + ampm;
-  }
-  SM.when = when;
+  var when = SM.when;
 
   function listsCard(state) {
     var meal = state.meal, busy = SM.busy === 'makeLists';
@@ -31,7 +24,7 @@
     var stale = meal.stale ? ui.notice({ tone: 'warn', lines: ['The seating changed after these lists were made. Update them.'] }) : '';
     var buttons = '<div class="row-gap" style="margin-top:var(--s4)">' +
       (meal.stale ? ui.button('Update the lists', { kind: 'primary', action: 'makeLists', busy: busy, disabled: !!SM.busy }) + ui.linkButton('Open', meal.listsUrl)
-        : ui.linkButton('Open', meal.listsUrl, { kind: 'primary' }) + ui.button('Update the lists', { action: 'makeLists', busy: busy, disabled: !!SM.busy })) +
+        : ui.linkButton('Open', meal.listsUrl, { kind: meal.saved ? 'secondary' : 'primary' }) + ui.button('Update the lists', { action: 'makeLists', busy: busy, disabled: !!SM.busy })) +
       ui.button('Copy link', { kind: 'plain', action: 'copyListsLink' }) + '</div>';
     return ui.card({
       title: 'The lists', aside: meal.stale ? ui.badge('Out of date', 'warn') : ui.badge('Ready', 'ok'),

@@ -39,13 +39,13 @@
   function waitersCard() {
     var w = data.waiters;
     if (!w) return ui.card({ title: 'Waiters this year', body: '<p class="muted">The student list can\'t be read yet, so there is nothing to count. Set up says what is missing.</p>' });
-    var head = '<tr><th scope="col">Form</th><th scope="col">Students</th><th scope="col">Haven\'t waited</th><th scope="col">Once</th><th scope="col">Twice or more</th></tr>';
+    var head = '<thead><tr><th scope="col">Form</th><th scope="col">Students</th><th scope="col">Haven\'t waited</th><th scope="col">Once</th><th scope="col">Twice or more</th></tr></thead>';
     var rows = w.byForm.map(function (f) {
       return '<tr><th scope="row">' + ui.formChip(f.form) + '</th><td>' + f.students + '</td><td>' + f.never + '</td><td>' + f.once + '</td><td>' + f.more + '</td></tr>';
     }).join('');
     return ui.card({
       title: 'Waiters this year', hint: 'Waiters and assistants since ' + SM.niceDate(w.since, true) + ', from ' + SM.plural(w.meals, 'meal') + ' in the year. Sort gives a turn to those who have waited least.',
-      body: '<table class="data-table">' + head + rows + '</table>'
+      body: '<table class="data-table">' + head + '<tbody>' + rows + '</tbody></table>'
     });
   }
 

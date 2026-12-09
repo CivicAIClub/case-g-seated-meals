@@ -37,6 +37,10 @@
         '<div class="radio-list"><label><input type="radio" name="nm-keep" value="save"' + (keep ? ' checked' : '') + '> Save it to the year first, so its waiters and tablemates count</label>' +
         '<label><input type="radio" name="nm-keep" value="drop"' + (keep ? '' : ' checked') + '> Start without saving it (its seating is left out of the year)</label></div></div></div>';
     }
+    // People on Not coming for every meal stay off the new meal too. Rows typed before the Meal
+    // column existed count as every meal, so a list made for one dinner can linger.
+    var every = ((state.attendance && state.attendance.notComing) || []).filter(function (r) { return r.every; }).length;
+    if (every) body += '<p class="muted small nm-note">' + (every === 1 ? '1 person is' : every + ' people are') + ' on Not coming for every meal, so they stay off this one too. Check the list on People after you start.</p>';
     body += '<div class="fields nm-fields">' + ui.field({ id: 'nm-name', label: 'Name', value: o.name || '', placeholder: 'Winter advisory dinner' }) +
       ui.field({ id: 'nm-date', label: 'Date', type: 'date', value: o.date || '' }) + '</div>' +
       '<div class="stack" style="gap:var(--s3);margin-top:var(--s4)">' + select('nm-from', 'Start from the settings of', fromOptions, 'How tables are built, which tables are set, who waits and the rules.') +

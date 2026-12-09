@@ -59,6 +59,25 @@ var SM = (function () {
     var d = new Date(+m[1], +m[2] - 1, +m[3]);
     return DAYS[d.getDay()] + ', ' + MONTHS[d.getMonth()] + ' ' + d.getDate() + (withYear ? ', ' + d.getFullYear() : '');
   }
+  // A time written "2026-12-09 14:05" as "Wed, Dec 9 at 2:05 PM". A date alone is a niceDate.
+  function when(t) {
+    var m = String(t || '').match(/^(\d{4}-\d{2}-\d{2})\s+(\d{1,2}):(\d{2})/);
+    if (!m) return niceDate(t);
+    var h = +m[2];
+    return niceDate(m[1]) + ' at ' + ((h % 12) || 12) + ':' + m[3] + ' ' + (h < 12 ? 'AM' : 'PM');
+  }
+  // People whose name has a word starting with each typed word ("cri dem" finds Cricket
+  // Demobrook). list is [{ name, ... }]; returns at most limit of them, in the list's order.
+  function suggest(typed, list, limit) {
+    var words = String(typed || '').toLowerCase().split(/[\s,]+/).filter(Boolean);
+    if (!words.length) return [];
+    var out = [];
+    for (var i = 0; i < list.length && out.length < (limit || 6); i++) {
+      var name = String(list[i].name).toLowerCase().split(/\s+/);
+      if (words.every(function (w) { return name.some(function (n) { return n.indexOf(w) === 0; }); })) out.push(list[i]);
+    }
+    return out;
+  }
   // Which of the four form colors a form gets: its place in the form list (seniors first).
   function formTone(form) {
     var forms = (SM.state && SM.state.choices && SM.state.choices.forms) || [];
@@ -71,6 +90,8 @@ var SM = (function () {
   SM.plural = plural;
   SM.stats = stats;
   SM.niceDate = niceDate;
+  SM.when = when;
+  SM.suggest = suggest;
   SM.formTone = formTone;
 
   // Small inline drawings. No icon library: each is a few lines of SVG.
@@ -161,11 +182,13 @@ var SM = (function () {
   // A dot for a check result: 'ok', 'warn' or 'bad'.
   SM.ui.dot = function (tone) { return '<span class="dot is-' + esc(tone) + '" aria-hidden="true"></span>'; };
   SM.ui.badge = function (text, tone) { return '<span class="badge is-' + esc(tone || 'quiet') + '">' + esc(text) + '</span>'; };
-  // A message at the top of a screen. o: { tone: 'bad', 'warn' or 'info', lines: [...], actions }.
+  // A message at the top of a screen or card. o: { tone, lines: [...], actions }. tone is 'bad' or
+  // 'warn' for something to fix, 'ok' for a check that passes, and 'info' (the default) for a
+  // plain note, which takes the accent color: red, amber and green are only for check results.
   SM.ui.notice = function (o) {
-    var lines = o.lines || [];
+    var lines = o.lines || [], tone = o.tone || 'info';
     var body = lines.length === 1 ? '<p>' + esc(lines[0]) + '</p>' : '<p>' + esc(o.title || 'A few things to fix:') + '</p><ul>' + lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>';
-    return '<div class="notice is-' + esc(o.tone || 'info') + '" role="' + (o.tone === 'bad' ? 'alert' : 'status') + '">' + SM.ui.dot(o.tone === 'bad' ? 'bad' : o.tone === 'warn' ? 'warn' : 'ok') +
+    return '<div class="notice is-' + esc(tone) + '" role="' + (tone === 'bad' ? 'alert' : 'status') + '">' + SM.ui.dot(tone) +
       '<div class="body">' + body + '</div>' + (o.actions || '') + '</div>';
   };
   // An empty state: a drawing, a title, a line or two, and at most one main button.
@@ -187,6 +210,64 @@ var SM = (function () {
     return '<div class="field"><label class="label"' + attrs({ for: o.id }) + '>' + esc(o.label) + '</label><input' +
       attrs({ class: 'input', id: o.id, type: o.type || 'text', value: o.value, placeholder: o.placeholder, readonly: o.readonly, 'data-change': o.change, 'data-input': o.input, autocomplete: 'off' }) + '></div>';
   };
+  // A name field that suggests as someone types (add a person on People, find a person on
+  // Seating). o: { id, label, hideLabel, placeholder, value, input (an SM.onInput name), cls }.
+  // The input handler calls SM.ui.options to show what matches. Arrow keys move through the
+  // suggestions, Enter or a click picks one, and Escape hides them.
+  SM.ui.combobox = function (o) {
+    return '<div class="field typeahead' + (o.cls ? ' ' + esc(o.cls) : '') + '"><label' + attrs({ class: 'label' + (o.hideLabel ? ' sr-only' : ''), for: o.id }) + '>' + esc(o.label) + '</label>' +
+      '<input' + attrs({ class: 'input', id: o.id, autocomplete: 'off', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': o.id + '-options', 'data-input': o.input, placeholder: o.placeholder, value: o.value }) + '>' +
+      '<ul class="options"' + attrs({ id: o.id + '-options', role: 'listbox', 'aria-label': o.listLabel || 'People who match' }) + ' hidden></ul></div>';
+  };
+  // Shows suggestions under a combobox's field. items: [{ text, meta }]. pick(i) runs when the
+  // person picks items[i]. No items hides the list.
+  var comboPicks = {};
+  SM.ui.options = function (input, items, pick) {
+    var box = $(input.id + '-options');
+    if (!box) return;
+    comboPicks[input.id] = pick;
+    if (!items.length) { box.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); return; }
+    box.innerHTML = items.map(function (it, i) {
+      return '<li' + attrs({ role: 'option', id: input.id + '-opt-' + i, class: 'option', 'data-i': i, 'aria-selected': i === 0 ? 'true' : 'false' }) + '><span>' + esc(it.text) + '</span><span class="meta">' + esc(it.meta || '') + '</span></li>';
+    }).join('');
+    box.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    input.setAttribute('aria-activedescendant', input.id + '-opt-0');
+  };
+  function hideOptions(input) {
+    var box = $(input.id + '-options');
+    if (box) box.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  }
+  // Keys on a combobox whose suggestions are showing. Returns true when it used the key.
+  function comboKey(ev) {
+    var input = ev.target, box = input && input.getAttribute && input.getAttribute('role') === 'combobox' ? $(input.id + '-options') : null;
+    if (!box || box.hidden) return false;
+    var opts = Array.prototype.slice.call(box.querySelectorAll('.option')), i = opts.findIndex(function (o) { return o.getAttribute('aria-selected') === 'true'; });
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      var next = (i + (ev.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+      opts.forEach(function (o, k) { o.setAttribute('aria-selected', k === next ? 'true' : 'false'); });
+      input.setAttribute('aria-activedescendant', opts[next].id);
+    } else if (ev.key === 'Enter' && i >= 0) {
+      hideOptions(input);
+      if (comboPicks[input.id]) comboPicks[input.id](i);
+    } else if (ev.key === 'Escape') {
+      hideOptions(input);
+    } else return false;
+    ev.preventDefault();
+    return true;
+  }
+  document.addEventListener('mousedown', function (ev) {
+    var o = ev.target.closest && ev.target.closest('.options .option');
+    if (!o) return;
+    ev.preventDefault();
+    var input = $(o.parentNode.id.replace(/-options$/, ''));
+    if (!input) return;
+    hideOptions(input);
+    if (comboPicks[input.id]) comboPicks[input.id](Number(o.getAttribute('data-i')));
+  });
+
   // A link to one of the main spreadsheet's tabs. In its own browser tab the page opens the
   // spreadsheet at that tab in a new tab; inside the spreadsheet it shows the tab behind the box.
   SM.ui.tabLink = function (name, text, o) {
@@ -245,8 +326,10 @@ var SM = (function () {
     isOpen: function (key) { return $('panel').classList.contains('is-open') && (key === undefined || $('panel').getAttribute('data-key') === String(key)); }
   };
   // A short message at the bottom for a few seconds. o: { undo: function } adds an Undo button.
+  // One at a time: a new message replaces the one on show (and its Undo), so they never pile up.
   SM.toast = function (text, o) {
     o = o || {};
+    $('toasts').innerHTML = '';
     var box = document.createElement('div');
     box.className = 'toast';
     box.setAttribute('role', 'status');
@@ -655,6 +738,8 @@ var SM = (function () {
     if (fn) fn(el, ev);
   });
   document.addEventListener('keydown', function (ev) {
+    // Suggestions under a name field take arrows, Enter and Escape first.
+    if (comboKey(ev)) return;
     // Escape closes the meal menu, then the side panel.
     if (ev.key === 'Escape') {
       if ($('meal-menu') && !$('meal-menu').hidden) { toggleMenu(false); $('meal-switcher').focus(); return; }
