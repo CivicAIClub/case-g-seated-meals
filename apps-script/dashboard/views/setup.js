@@ -23,7 +23,7 @@
     });
     var line = SM.stats([[set.length, set.length === 1 ? 'table' : 'tables'], [seats, 'seats'], coming === null ? null : [coming, 'coming']]);
     var warn = short ? ui.notice({ tone: 'warn', lines: ['There are ' + (coming - seats) + ' more people coming than seats. Set more tables, or add seats at each table.'] }) : '';
-    return ui.card({ title: 'Tables', hint: 'Click a table to set or clear it.', body: map + '<div style="margin-top:var(--s4)">' + line + '</div>' + (warn ? '<div style="margin-top:var(--s3)">' + warn + '</div>' : '') });
+    return ui.card({ title: 'Tables', hint: 'Click a table to set or clear it, or drag across several.', body: map + '<div style="margin-top:var(--s4)">' + line + '</div>' + (warn ? '<div style="margin-top:var(--s3)">' + warn + '</div>' : '') });
   }
 
   function buildCard(state, draft) {
@@ -116,7 +116,7 @@
         '<div class="stack">' + rulesCard(draft) + facultyCard(draft) + moreCard(state, draft) + '</div></div>' +
         '<div class="view-foot">' + ui.button('Next: People', { kind: 'primary', action: 'go', attrs: { 'data-view': 'people' } }) + '</div>';
     },
-    after: function (root) { wireRuleDrag(root); }
+    after: function (root) { wireRuleDrag(root); wireTableDrag(root); }
   });
 
   // ---------- What the controls do ----------
@@ -137,6 +137,7 @@
     });
   });
   SM.on('toggleTable', function (el) {
+    if (Date.now() < swallowClickUntil) return;
     var num = Number(el.getAttribute('data-table'));
     SM.edit(function (d) { d.tables.forEach(function (t) { if (t.num === num) t.inUse = !t.inUse; }); });
   });
@@ -153,6 +154,45 @@
     SM.edit(function (d) { d.rules.sort(function (a, b) { return order.indexOf(a.id) - order.indexOf(b.id); }); });
     SM.toast('Rules are back in the usual order.');
   });
+
+  // Dragging across the room map sets (or clears) every table the pointer passes over: the first
+  // table decides which. A plain click still toggles one table, and the keyboard works as before.
+  var swallowClickUntil = 0;
+  function wireTableDrag(root) {
+    var room = root.querySelector('[data-room]');
+    if (!room || !room.querySelector('[data-action="toggleTable"]')) return;
+    var drag = null;
+    function tableAt(ev) { var el = document.elementFromPoint(ev.clientX, ev.clientY); return el && el.closest ? el.closest('[data-action="toggleTable"]') : null; }
+    room.addEventListener('pointerdown', function (ev) {
+      var t = ev.target.closest('[data-action="toggleTable"]');
+      if (!t || ev.button !== 0) return;
+      drag = { on: t.getAttribute('aria-pressed') !== 'true', nums: [Number(t.getAttribute('data-table'))], moved: false };
+    });
+    room.addEventListener('pointermove', function (ev) {
+      if (!drag) return;
+      var t = tableAt(ev);
+      if (!t) return;
+      var n = Number(t.getAttribute('data-table'));
+      if (drag.nums.indexOf(n) >= 0) return;
+      drag.nums.push(n);
+      drag.moved = true;
+      drag.nums.forEach(function (k) {
+        var b = room.querySelector('[data-table="' + k + '"]');
+        if (b) { b.classList.toggle('is-on', drag.on); b.classList.toggle('is-off', !drag.on); }
+      });
+    });
+    function finish() {
+      if (!drag) return;
+      var d = drag;
+      drag = null;
+      if (!d.moved) return;
+      swallowClickUntil = Date.now() + 300;
+      SM.edit(function (draft) { draft.tables.forEach(function (t) { if (d.nums.indexOf(t.num) >= 0) t.inUse = d.on; }); });
+      SM.toast((d.on ? 'Set ' : 'Cleared ') + SM.plural(d.nums.length, 'table') + '.');
+    }
+    room.addEventListener('pointerup', finish);
+    room.addEventListener('pointerleave', function () { if (drag && drag.moved) finish(); else drag = null; });
+  }
 
   // Moves a rule from one place to another, and keeps the focus on its handle.
   function moveRule(from, to) {

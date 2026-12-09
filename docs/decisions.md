@@ -182,6 +182,28 @@ Mr. Gibbs wants the dashboard in its own browser tab, with a link he can bookmar
 
 #### Task 2: A meal (Set up, People, Seating)
 
+- **(check)** Not attending and Locked seats have an optional Meal column. Blank, or a tab from before the column, means every meal. A meal's name means that meal only, matched ignoring case and spaces at the ends. A row for another meal is not used and not listed. Renaming a meal in Set up leaves its rows behind under the old name; that is rare enough not to guard against.
+- New setup tabs get the Meal header. An older tab gets it the first time the dashboard adds a row for one meal; until then nothing is changed.
+- A pasted list is matched with the same steps as Add a past event (`SMRead.matchName`): an email first, then the shown name, the legal name, last name first, and last name with a first initial. Students first, then faculty. One name per line; a line pasted from a spreadsheet has its cells joined; a bullet or number at the start and a class year at the end are dropped. A line with two or more commas and no tabs is read as a list of names.
+- **(check)** A name that matches more than one person is never guessed: the page lists the people it could be, with form and email, and adds nobody for that line until one is picked. A name that matches nobody offers up to three nearest names to pick from, and is skipped by default.
+- Matching a pasted list writes nothing. The person sees matched, not found and more than one match, unticks anyone, picks, and then adds. Someone already on the list for this meal is skipped and counted.
+- The add-one-person field suggests names as you type from `state.directory` (every student and faculty member's name, form and id). The page already showed names on the Seating screen; it is only for people who can open the spreadsheet.
+- Removing a Not attending row sends the row number with the email and name the page showed. If the row says something else by then (someone edited the tab), nothing is removed and the page says to look again. Remove and Add each offer Undo for a few seconds.
+- **(check)** "Every meal" on the page writes a blank Meal. "This meal" writes the meal's name.
+- The People screen's faculty items are SM Needs you's faculty rows, worked out live from the tabs (so they follow a new form answer without a Sort). A row that says the person won't be at the dinner gets a "Not coming" button (adds them for this meal only, with "Said so on the faculty form"); the rest link to the Faculty tab.
+- "Who hasn't answered" needs a Faculty list. Without one the card says so.
+- **(check)** Moving a person rewrites only their row in SM Seating (table and Why), then runs Check again, so the checks and the room map follow right away. A faculty member's guests move with them; a guest can't be moved alone. Faculty couples are two people and move one at a time, and the household check then says so.
+- A moved person's Why becomes "Moved by hand from table N". Sort again counts those rows to say how many hand moves it will redo. Undo moves them back and puts their old Why back.
+- A move to a full table is allowed (the person may be fixing something else first). The toast says "Table 12 now has 11 people for 10 seats", and SM Check fails "No table holds more people than its Seats" until it is fixed. A move to a table not set for this meal is refused.
+- **(check)** "Keep here" adds a Locked seats row for this meal (Why "Kept in place on the dashboard") and marks the SM Seating row Locked, so the next Sort and Shuffle leave them there. "Let go" removes this meal's Locked seats rows for that person, including a blank-Meal row someone typed in by hand. A kept person can't be moved until they are let go.
+- Sort and Shuffle after hand changes ask first, with the counts: "You moved 3 people by hand. Sorting again keeps the 2 you kept in place and redoes the rest." Kept means this meal's Locked seats rows, typed or made on the page.
+- The room map's dots: red when a table has more people than seats, amber when it has no faculty or a warning or failed check names it ("table 12" in the check's details).
+- Find a person searches everyone in SM Seating, lights their table and opens it with them marked.
+- Waiters on the Seating screen: this meal by form, and the year so far counting this meal (students coming who have waited 0, 1, or 2 or more times since August 1).
+- Set up: dragging across the room map sets or clears every table the pointer passes, the first table deciding which. A click still toggles one, and the keyboard works as before.
+- Each view adds its own few styles with a style tag from its file, so tasks 2 and 3 never edit styles.css at the same time. Task 5 moves the shared ones into styles.css.
+- The suggestion lists (add a person, find a person) use the combobox and listbox roles with arrow keys, Enter and Escape.
+
 #### Task 3: Lists, the year, and moving between meals
 
 #### Task 4: Together sort leaving tables nearly empty
