@@ -350,8 +350,134 @@ function smApiShowTab_(input) {
 }
 
 // ======== Task 2: a meal (Set up, People, Seating) ========
-// Handlers for Not coming, pasted lists, moves and keep in place, and the People summary go here,
-// each added as SM_ACTIONS.name = { write: true or false, run: function (input) { ... } }.
+// The People screen (who's coming, Not coming to this meal, pasted lists, the faculty answers) and
+// the Seating screen's hand changes (move a person, keep them in place, let them go). Every hand
+// change rewrites SM Seating and then checks again, so the checks follow it right away.
+
+// What the People and Seating screens need on top of task 1's state: state.attendance (the People
+// screen), state.directory (names to suggest as someone types), state.seat (everyone in SM
+// Seating, and how many were moved or kept by hand) and state.waiters (this meal and the year).
+SM_STATE_PARTS.push(function (tabs, state) {
+  var model;
+  try { model = SMRead.readWorkbook(tabs); } catch (e) { return; }
+  var ctx;
+  try { ctx = SMSeat.prepare(model); } catch (e) { ctx = null; }
+  if (ctx) state.attendance = SMAttendance.summary(model, ctx, tabs['Not attending']);
+  state.directory = SMAttendance.choices(model);
+  if (tabs['SM Seating']) {
+    var people = SMMoves.people(tabs['SM Seating']), hand = SMMoves.handCounts(tabs['SM Seating'], model);
+    state.seat = { people: people, moved: hand.moved, kept: hand.kept };
+    state.waiters = SMAttendance.waiters(model, people);
+  }
+});
+
+// The page sends its settings with every action (SM.run). Save them first, as Sort does, so a
+// setting changed a moment ago isn't lost. Returns problems to show, or null.
+function smTask2Save_(input) {
+  if (!input || !input.settings) return null;
+  var saved = smDashSave_(input.settings);
+  return saved.problems.length ? saved.problems : null;
+}
+// Reads the model for this meal, or stops with what to fix.
+function smTask2Model_() { return SMRead.readWorkbook(smReadTabs_()); }
+
+// A pasted list, matched to students and faculty. Nothing is written: the page shows the matches
+// and adds the people the person picks with addNotComing.
+SM_ACTIONS.matchList = { write: false, run: function (input) {
+  var text = String(input.text || '');
+  if (text.trim() === '') return { problems: ['Paste a list of names first, one per line.'] };
+  if (text.length > 50000) return { problems: ['That list is too long to match at once. Paste up to about a thousand names.'] };
+  return { match: SMAttendance.matchList(text, smTask2Model_()) };
+} };
+
+// Adds people to Not attending, for this meal (every: false) or every meal (every: true). input:
+// { ids: [student or faculty ids], why, every }. People already on the list for this meal are skipped.
+SM_ACTIONS.addNotComing = { write: true, run: function (input) {
+  var problems = smTask2Save_(input);
+  if (problems) return { problems: problems };
+  var model = smTask2Model_(), tabs = smReadTabs_(), byId = {}, already = {};
+  SMAttendance.directory(model).forEach(function (p) { byId[p.id] = p; });
+  SMAttendance.notComing(tabs['Not attending'], model).forEach(function (r) { if (r.id) already[r.id] = true; });
+  var ids = (input.ids || []).map(String), meal = input.every ? '' : model.event.name, items = [], skipped = 0, seen = {};
+  ids.forEach(function (id) {
+    var p = byId[id];
+    if (!p || seen[id]) return;
+    seen[id] = true;
+    if (already[id]) { skipped++; return; }
+    items.push(SMAttendance.notComingItem(p, input.why, meal));
+  });
+  if (!items.length) return skipped ? { message: (skipped === 1 ? 'Already on the list.' : 'All of them are already on the list.') } : { problems: ['Pick at least one person to add.'] };
+  addPeopleRows_('Not attending', SMAttendance.rowsFor('Not attending', tabs['Not attending'], items));
+  return { message: 'Added ' + items.length + ' to Not coming' + (input.every ? ' for every meal.' : ' for ' + model.event.name + '.') + (skipped ? ' ' + skipped + ' already there.' : ''), added: items.length };
+} };
+
+// Takes one row off Not attending. input: { row, email, name }, as the page showed it; the row is
+// removed only if it still says that, so a tab changed by hand in the meantime is never touched.
+SM_ACTIONS.removeNotComing = { write: true, run: function (input) {
+  var problems = smTask2Save_(input);
+  if (problems) return { problems: problems };
+  var tabs = smReadTabs_(), ev = SMRead.readEvent(tabs['Event']), row = Number(input.row);
+  var r = SMRead.readNotAttending(tabs['Not attending'], ev).filter(function (x) { return x.row === row; })[0];
+  if (!r || SMRead.norm(r.email) !== SMRead.norm(input.email) || (!r.email && SMRead.nameKey(r.name) !== SMRead.nameKey(input.name))) {
+    return { stopped: 'Not attending changed since this page was drawn, so nothing was removed. Look again and try once more.' };
+  }
+  removePeopleRows_('Not attending', [row]);
+  return { message: (input.label || r.name || r.email) + ' is coming again.' };
+} };
+
+// Writes a changed SM Seating and checks it, the same as Check again.
+function smTask2Seating_(values) {
+  writeTab_('SM Seating', { rows: values, bold: [SMMoves.layout(values).headerRow + 1], freeze: SMMoves.layout(values).headerRow + 1 });
+  return smCheckAgain_();
+}
+
+// Moves a person to another table. input: { key, to, why (Undo only: their Why before) }.
+SM_ACTIONS.move = { write: true, run: function (input) {
+  var problems = smTask2Save_(input);
+  if (problems) return { problems: problems };
+  var tabs = smReadTabs_(), ev = SMRead.readEvent(tabs['Event']), tables = SMRead.readTables(tabs['Tables'], ev);
+  var m = SMMoves.move(tabs['SM Seating'], String(input.key || ''), input.to, tables, input.why === undefined ? {} : { why: String(input.why) });
+  smTask2Seating_(m.values);
+  var who = m.names[0] + (m.names.length > 1 ? ' and ' + SMRead.text(m.names.length - 1) + (m.names.length === 2 ? ' guest' : ' guests') : '');
+  return { message: who + ' moved to table ' + m.to + '.' + (m.over ? ' Table ' + m.to + ' now has ' + m.count + ' people for ' + m.seats + ' seats.' : ''),
+    moved: { from: m.from, to: m.to, over: m.over, count: m.count, seats: m.seats } };
+} };
+
+// Keeps a person at their table for this meal's next Sort: a Locked seats row for this meal.
+SM_ACTIONS.keep = { write: true, run: function (input) {
+  var problems = smTask2Save_(input);
+  if (problems) return { problems: problems };
+  var tabs = smReadTabs_(), ev = SMRead.readEvent(tabs['Event']);
+  var k = SMMoves.keep(tabs['SM Seating'], String(input.key || ''), ev.name);
+  addPeopleRows_('Locked seats', SMAttendance.rowsFor('Locked seats', tabs['Locked seats'], [k.item]));
+  smTask2Seating_(k.values);
+  return { message: k.name + ' stays at table ' + k.table + ' when you sort again.' };
+} };
+
+// Lets a kept person go: removes their Locked seats rows for this meal.
+SM_ACTIONS.letGo = { write: true, run: function (input) {
+  var problems = smTask2Save_(input);
+  if (problems) return { problems: problems };
+  var tabs = smReadTabs_(), ev = SMRead.readEvent(tabs['Event']);
+  var g = SMMoves.letGo(tabs['SM Seating'], String(input.key || ''), tabs['Locked seats'], ev);
+  if (g.rows.length) removePeopleRows_('Locked seats', g.rows);
+  smTask2Seating_(g.values);
+  return { message: g.name + ' can move when you sort again.' };
+} };
+
+// Sort and Shuffle ask before replacing a seating. The question says what is lost: how many people
+// were moved by hand, and how many kept in place stay put.
+['sort', 'shuffle'].forEach(function (name) {
+  var task1 = SM_ACTIONS[name].run;
+  SM_ACTIONS[name] = { write: true, run: function (input) {
+    var out = task1(input);
+    if (out && out.confirm) {
+      var tabs = smReadTabs_();
+      try { out.hand = SMMoves.handCounts(tabs['SM Seating'], SMRead.readWorkbook(tabs)); } catch (e) { out.hand = { moved: 0, kept: 0 }; }
+    }
+    return out;
+  } };
+});
 // ======== End of Task 2 ========
 
 // ======== Task 3: lists, the year, and moving between meals ========
@@ -551,8 +677,34 @@ function writePracticeTabs_(data) {
 }
 
 // ======== Task 2 write helpers: rows in Not attending and Locked seats ========
-// addPeopleRows_(name, rows) and removePeopleRows_(name, rowNumbers) go here. Each refuses every
-// tab but Not attending and Locked seats. tests/safety.test.cjs already allows these two names.
+var SM_PEOPLE_TABS = ['Not attending', 'Locked seats'];
+
+// Adds rows at the bottom of Not attending or Locked seats. plan is SMAttendance.rowsFor's answer:
+// { addMeal (write a Meal header first), header, rows }. Never touches the rows already there.
+function addPeopleRows_(name, plan) {
+  if (SM_PEOPLE_TABS.indexOf(name) < 0) throw new Error('addPeopleRows_ only adds to Not attending and Locked seats, not "' + name + '".');
+  var s = smBook_().getSheetByName(name);
+  if (!s) throw new Error('There is no ' + name + ' tab. Run any Seated Meals menu item once to create it.');
+  if (s.getLastRow() === 0 || plan.addMeal) {
+    makeRoom_(s, 1, plan.header.length);
+    s.getRange(1, 1, 1, plan.header.length).setValues([plan.header]);
+    s.getRangeList(['A1:' + SMOutput.columnLetter(plan.header.length) + '1']).setFontWeight('bold');
+  }
+  if (!plan.rows.length) return;
+  var grid = SMOutput.grid(plan.rows), start = s.getLastRow() + 1;
+  makeRoom_(s, start + grid.length - 1, grid[0].length);
+  s.getRange(start, 1, grid.length, grid[0].length).setValues(grid);
+}
+
+// Removes rows (numbers counted from 1, never the header) from Not attending or Locked seats,
+// bottom first so the numbers stay right.
+function removePeopleRows_(name, rowNumbers) {
+  if (SM_PEOPLE_TABS.indexOf(name) < 0) throw new Error('removePeopleRows_ only removes from Not attending and Locked seats, not "' + name + '".');
+  var s = smBook_().getSheetByName(name);
+  if (!s) throw new Error('There is no ' + name + ' tab.');
+  rowNumbers.map(Number).filter(function (n, i, all) { return n > 1 && n <= s.getLastRow() && all.indexOf(n) === i; })
+    .sort(function (a, b) { return b - a; }).forEach(function (n) { s.deleteRow(n); });
+}
 // ======== End of Task 2 write helpers ========
 
 // ======== Task 3 write helpers: SM Meals and the lists file ========
