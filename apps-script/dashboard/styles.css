@@ -21,8 +21,8 @@
   --crimson: #aa182c;        /* text on --white --paper */
   --crimson-dark: #881323;   /* hover and pressed */
   --paper: #f3f2ee;          /* the page, the room map */
-  --white: #ffffff;          /* the sheet. text on --crimson --crimson-dark --black */
-  --ink: #373737;            /* body text. text on --white --paper */
+  --white: #ffffff;          /* the sheet. text on --crimson --crimson-dark */
+  --ink: #373737;            /* body text. text on --white --paper --rule-paper */
   --black: #000000;          /* headings and big numbers. text on --white --paper */
   --muted: #625e56;          /* quieter text. text on --white --paper */
   --rule: #e5e5e5;           /* hairlines on white */
@@ -549,7 +549,7 @@ dialog.dialog::backdrop { background: var(--scrim); }
 .kit-swatch span { display: block; padding: var(--s2); color: var(--ink); }
 .kit-token { color: var(--black); letter-spacing: 0.06em; text-transform: none; }
 .kit-type > * + * { margin-top: var(--s3); }
-.kit-serif { font-family: var(--serif); color: var(--black); line-height: 1.1; }
+.kit-serif { font-family: var(--serif); font-size: var(--display-20); color: var(--black); line-height: 1.1; }
 
 /* ---------- More shared pieces ---------- */
 
