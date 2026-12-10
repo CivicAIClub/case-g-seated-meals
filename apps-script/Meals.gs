@@ -214,7 +214,7 @@ var SMMeals = (function () {
   // What's wrong with a New meal request, in plain words. input: { name, date, from, sameTables }
   // where from and sameTables are meal ids from the page ('' for the usual defaults or none).
   function newMealProblems(input, meals, ev, inHistory) {
-    var out = [], name = text(input.name), date = text(input.date);
+    var out = [], name = typeof input.name === 'string' ? text(input.name) : '', date = typeof input.date === 'string' ? text(input.date) : '';
     inHistory = inHistory || {};
     if (!name) out.push('Give the new meal a name.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !SMRead.dateKey(date)) out.push('Pick the new meal\'s date.');

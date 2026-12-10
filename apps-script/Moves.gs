@@ -115,6 +115,8 @@ var SMMoves = (function () {
     if (!at.length) throw new Error('That person isn\'t in the seating any more. Reload the page.');
     var row = values[at[0]], table = SMRead.wholeNumber(cell(row, idx.Table));
     if (isNaN(table)) throw new Error(cell(row, idx.Name) + ' has no table number, so they can\'t be kept in place.');
+    // Kept already (a second click, or another window): nothing to add.
+    if (idx.Locked >= 0 && /^y/i.test(cell(row, idx.Locked))) return { already: true, name: cell(row, idx.Name), table: table };
     var copy = values.map(function (r) { return r.slice(); });
     if (idx.Locked >= 0) copy[at[0]][idx.Locked] = 'Yes';
     // A person moved by hand keeps that note, so Sort again can still count them as moved.

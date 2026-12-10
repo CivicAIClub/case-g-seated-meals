@@ -303,10 +303,24 @@ function smSort_(newShuffle) {
 // first, so the model is built once, with it.
 function smSortNow_(who, newShuffle) {
   if (newShuffle) setEventValue_('Seed', SMRead.readEvent(smTab_('Event')).seed + 1);
+  smEnoughSeats_();
   var model = smModel_(), result = SMSeat.sort(model), out = SMOutput.allTabs(model, result, true);
   SMOutput.TAB_ORDER.forEach(function (name) { if (out[name]) writeTab_(name, out[name]); });
   appendRows_('SM Run log', [SMOutput.runLogRow(model, result, who, smNow_())]);
   return SMOutput.sortMessage(model, result);
+}
+
+// Stops a Sort before it writes anything when the tables set have fewer seats than people coming.
+// Sort would otherwise fill the seats there are and leave everyone else out of the lists (found
+// in the Check thread, Dec 10: one table set, or 1 seat per table). The words match Set up's.
+function smEnoughSeats_() {
+  var ctx = smComing_(), seats = 0, coming = ctx.students.length + ctx.adults.length;
+  ctx.tables.forEach(function (t) { seats += t.seats; });
+  ctx.units.forEach(function (u) { coming += u.guests.length; });
+  if (coming <= seats) return;
+  var more = coming - seats;
+  throw smError_('seats', (more === 1 ? 'There is 1 more person' : 'There are ' + more + ' more people') + ' coming than seats: ' + coming + ' coming, and ' +
+    SMRead.plural(seats, 'seat') + ' at ' + SMRead.plural(ctx.tables.length, 'table') + '. Set more tables, or add seats at each table, then sort again. Nothing changed.');
 }
 
 // ---------- Check again ----------
@@ -396,7 +410,7 @@ var SM_STATE_PARTS = [];
 function SM_api(action, json) {
   smFresh_();
   var step = Object.prototype.hasOwnProperty.call(SM_ACTIONS, action) ? SM_ACTIONS[action] : null, input, out;
-  if (!step) return JSON.stringify({ stopped: 'The page asked for "' + action + '", which this script doesn\'t have. Reload the page; if it happens again, the script needs pasting again.' });
+  if (!step) return JSON.stringify({ stopped: 'The page asked for ' + (typeof action === 'string' && action.trim() ? '"' + action.slice(0, 40) + '"' : 'something') + ', which this script doesn\'t have. Reload the page; if it happens again, the script needs pasting again.' });
   try { input = json ? JSON.parse(json) : {}; } catch (e) { return JSON.stringify({ stopped: 'The page sent something the script couldn\'t read. Reload the page.' }); }
   if (!input || typeof input !== 'object' || Array.isArray(input)) input = {};
   var problem = smAccessProblem_();
@@ -478,8 +492,8 @@ function smApiCheck_(input) {
 // Inside the spreadsheet, shows one of its tabs behind the dashboard. (In the page's own tab, the
 // page links to the tab instead.)
 function smApiShowTab_(input) {
-  var name = String(input.name || ''), ss = smBook_();
-  if (SM_READ_TABS.concat(SMOutput.TAB_ORDER, SM_RESULT_TABS).indexOf(name) < 0) return { stopped: 'The dashboard can\'t open "' + name + '".' };
+  var name = typeof input.name === 'string' ? input.name : '', ss = smBook_();
+  if (SM_READ_TABS.concat(SMOutput.TAB_ORDER, SM_RESULT_TABS).indexOf(name) < 0) return { stopped: name ? 'The dashboard can\'t open "' + name.slice(0, 40) + '".' : 'The dashboard asked to open a tab without a name. Reload the page.' };
   var s = smSheet_(name);
   if (!s) return { stopped: 'There is no ' + name + ' tab yet.' };
   ss.setActiveSheet(s);
@@ -515,7 +529,7 @@ function smTask2Save_(input) { return smSaveFirst_(input); }
 // A pasted list, matched to students and faculty. Nothing is written: the page shows the matches
 // and adds the people the person picks with addNotComing.
 SM_ACTIONS.matchList = { write: false, run: function (input) {
-  var text = String(input.text || '');
+  var text = typeof input.text === 'string' ? input.text : '';
   if (text.trim() === '') return { problems: ['Paste a list of names first, one per line.'] };
   if (text.length > 50000) return { problems: ['That list is too long to match at once. Paste up to about a thousand names.'] };
   return { match: SMAttendance.matchList(text, smModel_()) };
@@ -600,6 +614,7 @@ SM_ACTIONS.keep = { write: true, run: function (input) {
   if (stop) return stop;
   var ev = SMRead.readEvent(smTab_('Event'));
   var k = SMMoves.keep(smTab_('SM Seating'), String(input.key || ''), ev.name);
+  if (k.already) return { message: k.name + ' already stays at table ' + k.table + ' when you sort again.' };
   addPeopleRows_('Locked seats', SMAttendance.rowsFor('Locked seats', smTab_('Locked seats'), [k.item]));
   smTask2Seating_(k.values);
   return { message: k.name + ' stays at table ' + k.table + ' when you sort again.' };

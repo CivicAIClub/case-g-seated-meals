@@ -122,7 +122,7 @@ var SMAttendance = (function () {
 
   // A row of Not attending for a person this meal (meal is the meal's name) or every meal ('').
   function notComingItem(person, why, meal) {
-    return { Email: person.email || '', Name: person.name, Why: text(why), Meal: text(meal) };
+    return { Email: person.email || '', Name: person.name, Why: typeof why === 'string' || typeof why === 'number' ? text(why) : '', Meal: text(meal) };
   }
 
   // ---------- The People screen ----------

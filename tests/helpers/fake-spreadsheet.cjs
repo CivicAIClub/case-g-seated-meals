@@ -25,7 +25,11 @@ function asSheets(v) {
   if (v.charAt(0) === "'") return v.slice(1);
   if (/^-?\d+(\.\d+)?$/.test(v.trim())) return Number(v);
   const m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (m) {
+    // A date that can't be (2026-02-30) stays text, as in Sheets.
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    if (d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3])) return d;
+  }
   return v;
 }
 function column(letters) { return [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0); }

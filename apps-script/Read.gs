@@ -269,9 +269,12 @@ var SMRead = (function () {
     '(will|ill|going to|gonna) miss (it|this( dinner| meal| one| event)?|the (dinner|meal|event)|candle ?light)',
     'missing (it|this( dinner| meal| one| event)?|the (dinner|meal|event)|candle ?light)'
   ].join('|') + ')\\b');
-  // Words that look like those but are about someone else: guests coming from out of town, or a
-  // spouse who is the one traveling. They are taken out before AWAY is tried.
+  // Words that look like those but don't say the person is away: guests coming from out of town,
+  // a spouse who is the one traveling, someone back from a leave or a trip, and "not missing it".
+  // They are taken out before AWAY is tried.
   var NOT_AWAY = new RegExp('\\b(from out of (town|(the )?country)|out of (town|(the )?country) (guests?|visitors?|family|relatives|friends?|parents|grandparents)|' +
+    '(back|returning|returned|home) from (my |a |the |our )?(paternity |maternity |medical |family |parental )?(leave|sabbatical|vacation|honeymoon|travels?|travell?ing|trip)|' +
+    '(not|never|wouldnt dream of|wouldnt think of) (be )?missing|' +
     '(he|she|they|spouse|husband|wife|partner|kids|children|son|daughter|family|parents)( is| s| are| will be| ll be| will| re)? (away|travell?ing|on vacation|out of (town|(the )?country)))\\b', 'g');
   function awayNote(v) { return text(v) !== '' && AWAY.test(answerKey(v).replace(NOT_AWAY, ' ')) ? text(v) : ''; }
   // The colleagues answer as names. Names may be split by commas, "and", new lines, or periods

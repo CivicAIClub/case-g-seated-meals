@@ -168,7 +168,9 @@ test('counts say "1 table", never "1 tables"', async () => {
   const r = b.api('sort', sent(state, one, { note: 'test' }));
   if (r.message) assert.doesNotMatch(r.message, /\b1 (tables|seats|students|rules)\b/);
   for (const p of r.problems || []) assert.doesNotMatch(p, /\b1 (tables|seats|people|students)\b/);
-  assert.ok(r.message || (r.problems && r.problems.length));
+  // 30 seats for everyone coming: Sort stops before writing (the Check thread), and says so per table.
+  if (r.stopped) assert.match(r.stopped, /seats at 1 table\./);
+  assert.ok(r.message || r.stopped || (r.problems && r.problems.length));
 });
 
 test('the script refuses dates that don\'t exist', () => {
