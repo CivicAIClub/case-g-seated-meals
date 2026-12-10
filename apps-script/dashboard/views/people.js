@@ -210,7 +210,7 @@
       html += '<h3 class="subhead">More than one match: pick who they meant</h3>' + r.ambiguous.map(function (x, i) {
         return '<fieldset class="pick"><legend>' + esc(x.typed) + '</legend>' + x.choices.concat([{ id: '', name: 'Nobody: skip this line', what: '' }]).map(function (c, j) {
           var id = 'amb-' + i + '-' + j;
-          return '<label class="pick-row" for="' + id + '"><input type="radio" name="amb-' + i + '" id="' + id + '" value="' + esc(c.id) + '" data-change="pastePick" data-line="a' + i + '"' + ((paste.picks['a' + i] || '') === c.id ? ' checked' : '') + '>' +
+          return '<label class="pick-row" for="' + id + '"><input type="radio" class="radio" name="amb-' + i + '" id="' + id + '" value="' + esc(c.id) + '" data-change="pastePick" data-line="a' + i + '"' + ((paste.picks['a' + i] || '') === c.id ? ' checked' : '') + '>' +
             '<span class="pick-text"><span>' + esc(c.name) + '</span>' + (c.what || c.email ? '<span class="meta">' + esc([c.what, c.email].filter(Boolean).join(' · ')) + '</span>' : '') + '</span></label>';
         }).join('') + '</fieldset>';
       }).join('');

@@ -169,11 +169,14 @@ var SM = (function () {
     var head = o.title ? '<div class="card-head"><div><h2>' + esc(o.title) + '</h2>' + (o.hint ? '<p class="card-sub">' + esc(o.hint) + '</p>' : '') + '</div>' + (o.aside || '') + '</div>' : '';
     return '<section' + attrs({ class: 'card' + (o.cls ? ' ' + o.cls : ''), id: o.id, 'aria-label': o.title }) + '>' + head + (o.body || '') + '</section>';
   };
-  // A switch with its label (and a hint). o: { id, label, hint, on, change, attrs }.
+  // A switch with its label (and a hint). o: { id, label, hint, on, change, attrs }. The word "On"
+  // or "Off" beside it comes from the stylesheet (.switch-word), so it follows the click at once.
   SM.ui.switch = function (o) {
     var input = '<input' + attrs(Object.assign({ type: 'checkbox', role: 'switch', class: 'switch', id: o.id, 'data-change': o.change, checked: !!o.on }, o.attrs || {})) + '>';
-    return '<label class="switch-row"' + attrs({ for: o.id }) + '><span class="switch-text">' + esc(o.label) + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</span>' + input + '</label>';
+    return '<label class="switch-row"' + attrs({ for: o.id }) + '><span class="switch-text">' + esc(o.label) + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</span>' +
+      '<span class="switch-control">' + input + SM.ui.switchWord + '</span></label>';
   };
+  SM.ui.switchWord = '<span class="switch-word" aria-hidden="true"></span>';
   // A number with minus and plus buttons. o: { id, label, value, min, max, change }. The change
   // handler gets the input, whose value is already a whole number within min and max.
   SM.ui.stepper = function (o) {
@@ -183,11 +186,11 @@ var SM = (function () {
       '<input' + attrs({ type: 'number', inputmode: 'numeric', id: o.id, value: v, min: o.min, max: o.max, step: 1, 'data-change': o.change, 'data-min': o.min, 'data-max': o.max }) + '>' +
       '<button' + attrs({ type: 'button', 'data-action': 'stepper', 'data-for': o.id, 'data-by': 1, 'aria-label': 'More: ' + o.label, tabindex: -1 }) + '>+</button></div></div>';
   };
-  // An on/off chip. o: { label, on, change, value, form (shows that form's square), attrs }. The
-  // square is filled when the chip is on.
+  // An on/off chip: a checkbox, the form's square and its name. o: { label, on, change, value,
+  // form (shows that form's square), attrs }.
   SM.ui.chip = function (o) {
     var tone = o.form !== undefined ? formTone(o.form) : 0;
-    return '<label class="chip' + (o.on ? ' is-on' : '') + '"><input' + attrs(Object.assign({ type: 'checkbox', 'data-change': o.change, value: o.value, checked: !!o.on }, o.attrs || {})) + '>' +
+    return '<label class="chip' + (o.on ? ' is-on' : '') + '"><input' + attrs(Object.assign({ type: 'checkbox', class: 'checkbox', 'data-change': o.change, value: o.value, checked: !!o.on }, o.attrs || {})) + '>' +
       (tone ? '<span class="dot tone-' + tone + '" aria-hidden="true"></span>' : '') + esc(o.label) + '</label>';
   };
   // A form's name with its square, for lists of people. No form ('Faculty', 'Guests') gets a
@@ -200,7 +203,7 @@ var SM = (function () {
   SM.ui.formDot = function (form) { var tone = formTone(form); return '<span class="dot' + (tone ? ' tone-' + tone : '') + '" aria-hidden="true"></span>'; };
   // A large radio choice. o: { name, value, title, hint, on, change, extra (HTML inside the card) }.
   SM.ui.choice = function (o) {
-    return '<label class="choice' + (o.on ? ' is-on' : '') + '"><input' + attrs({ type: 'radio', name: o.name, value: o.value, checked: !!o.on, 'data-change': o.change }) + '>' +
+    return '<label class="choice' + (o.on ? ' is-on' : '') + '"><input' + attrs({ type: 'radio', class: 'radio', name: o.name, value: o.value, checked: !!o.on, 'data-change': o.change }) + '>' +
       '<span class="choice-title">' + esc(o.title) + '</span><span class="choice-hint">' + esc(o.hint) + '</span>' + (o.extra || '') + '</label>';
   };
   // One row of a list. o: { title, meta, lead (HTML before), aside (HTML after), actions (HTML) }.

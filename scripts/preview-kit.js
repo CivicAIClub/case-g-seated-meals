@@ -41,19 +41,22 @@
     body += '<div class="grid-2"><div class="stack">';
     body += section('Section', 'Each screen is one white sheet. A section is a small label with a rule under it.',
       ui.card({ title: 'At each table', aside: ui.button('Plain action', { kind: 'plain', size: 'small' }), body: '<p>Section body.</p>' }));
-    body += section('Switch', 'Square. Off: an open box. On: ink.', ui.card({ body: ui.switch({ id: 'kit-s1', label: 'Seat Festival Chorus faculty', hint: 'Off for Candlelight, when they eat early.', on: false }) +
+    body += section('Switch', 'Square, with the word beside it. On: a crimson track, the knob at the right, "On". Off: a white track with a gray edge, the knob at the left, "Off".', ui.card({ body: ui.switch({ id: 'kit-s1', label: 'Seat Festival Chorus faculty', hint: 'Off for Candlelight, when they eat early.', on: false }) +
       ui.switch({ id: 'kit-s2', label: 'Families get their own table', on: true }) }));
     body += section('Stepper', 'Whole numbers with minus and plus.', ui.card({ body: '<div class="steppers">' + ui.stepper({ id: 'kit-seats', label: 'Seats', value: 10, min: 1, max: 30 }) +
       ui.stepper({ id: 'kit-fac', label: 'Faculty', value: 2, min: 0, max: 10 }) + ui.stepper({ id: 'kit-w', label: 'Waiters', value: 1, min: 0, max: 5 }) + ui.stepper({ id: 'kit-a', label: 'Assistants', value: 1, min: 0, max: 5 }) + '</div>' }));
-    body += section('Forms', 'A form is a small square in its color and its name in ink. As an on/off chip, the square fills when it is on.',
+    body += section('Forms and checkboxes', 'A form is a small square in its color and its name in ink. As an on/off chip it has a checkbox: ticked, a crimson box with a white check mark; not ticked, an empty white box with an ink edge.',
       ui.card({ body: '<div class="chips">' + forms.map(function (f, i) { return ui.chip({ label: f, form: f, value: f, on: i > 0 && i < 3 }); }).join('') + '</div>' +
+      '<div class="row-gap" style="margin-top:var(--s4)"><input type="checkbox" class="checkbox" checked aria-label="Ticked"><span>Ticked</span><input type="checkbox" class="checkbox" aria-label="Not ticked"><span>Not ticked</span></div>' +
       '<div class="row-gap" style="margin-top:var(--s4)">' + forms.map(function (f) { return ui.formChip(f); }).join('') + ui.kindChip('Faculty') + ui.kindChip('Guests') + '</div>' }));
-    body += section('Choice', 'A big either-or. The one picked has an ink edge on paper.', '<div class="choices">' + ui.choice({ name: 'kit-sort', value: 'a', on: true, title: 'Mix the forms', hint: 'Every table gets students from each form.' }) +
+    body += section('Choice', 'A big either-or. The one picked has a 2 px crimson edge and a filled dot; the others a hairline and an empty dot.', '<div class="choices">' + ui.choice({ name: 'kit-sort', value: 'a', on: true, title: 'Mix the forms', hint: 'Every table gets students from each form.' }) +
       ui.choice({ name: 'kit-sort', value: 'b', title: 'Keep groups together', hint: 'A group shares a table, or neighboring tables.' }) + '</div>');
-    body += section('Room map', 'Thin ink circles on paper, the number in the serif. Not set: dashed. Selected: crimson. A problem: a small square at the upper right.',
+    body += section('Room map', 'Thin ink circles on paper, the number in the serif. Not set: dashed. Selected: crimson. A problem: a small square at the upper right. On Set up, a table that is set is a solid ink circle.',
       ui.roomMap({ tables: demoTables, selected: 5, look: function (t) {
         return t.num === 7 ? { cls: 'is-on', count: 9, flag: 'warn' } : t.num === 12 ? { cls: 'is-on', count: 11, flag: 'bad' } : t.num > 16 ? { cls: 'is-off' } : { cls: 'is-on', count: 9 };
-      } }) + '<div class="room-legend"><span>' + ui.dot('warn') + 'No faculty, or a check needs a look</span><span>' + ui.dot('bad') + 'More people than seats</span><span><i class="is-off"></i>Not set</span></div>');
+      } }) + '<div class="room-legend"><span>' + ui.dot('warn') + 'No faculty, or a check needs a look</span><span>' + ui.dot('bad') + 'More people than seats</span><span><i class="is-off"></i>Not set</span></div>' + gap() +
+      ui.roomMap({ tables: demoTables.slice(0, 8), look: function (t) { return t.num > 5 ? { cls: 'is-off' } : { cls: 'is-set' }; } }) +
+      '<div class="room-legend"><span><i class="is-set"></i>Set: a solid circle</span><span><i class="is-off"></i>Not set: a dashed circle</span></div>');
     body += '</div><div class="stack">';
     body += section('List rows', 'A title, a line under it, and something on the right.', ui.card({ body: '<ul class="list">' +
       ui.row({ title: 'Avery Testwood', meta: 'Not coming: on a trip · every meal', actions: ui.button('Remove', { kind: 'plain', size: 'small' }) }) +

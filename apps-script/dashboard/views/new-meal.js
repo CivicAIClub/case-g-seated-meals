@@ -34,8 +34,8 @@
     if (unsaved) {
       var keep = o.keep !== 'drop';
       body += '<div class="notice is-warn" role="status">' + ui.dot('warn') + '<div class="body"><p>' + esc(meal.name) + ' isn\'t saved to the year yet.</p>' +
-        '<div class="radio-list"><label><input type="radio" name="nm-keep" value="save"' + (keep ? ' checked' : '') + '> Save it to the year first, so its waiters and tablemates count</label>' +
-        '<label><input type="radio" name="nm-keep" value="drop"' + (keep ? '' : ' checked') + '> Start without saving it (its seating is left out of the year)</label></div></div></div>';
+        '<div class="radio-list"><label><input type="radio" class="radio" name="nm-keep" value="save"' + (keep ? ' checked' : '') + '> Save it to the year first, so its waiters and tablemates count</label>' +
+        '<label><input type="radio" class="radio" name="nm-keep" value="drop"' + (keep ? '' : ' checked') + '> Start without saving it (its seating is left out of the year)</label></div></div></div>';
     }
     // People on Not coming for every meal stay off the new meal too. Rows typed before the Meal
     // column existed count as every meal, so a list made for one dinner can linger.
