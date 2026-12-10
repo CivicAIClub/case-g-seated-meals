@@ -108,7 +108,7 @@
         '<span class="main"><span class="title">' + esc(r.rule) + '</span></span><span class="aside result is-' + tone(r.result) + '">' + esc(word(r.result)) + '</span>' + SM.icons.chevron + '</button></li>';
     };
     var body = open.length ? '<ul class="list">' + open.map(item).join('') + '</ul>' : '<p class="muted">Every check passes.</p>';
-    body += '<details class="more"><summary class="btn btn-plain btn-small">All ' + checked.length + ' checks' + SM.icons.chevron + '</summary><ul class="list">' + checked.map(item).join('') + '</ul>' +
+    body += '<details class="more"><summary class="btn btn-plain btn-small">' + (checked.length === 1 ? 'The 1 check' : 'All ' + checked.length + ' checks') + SM.icons.chevron + '</summary><ul class="list">' + checked.map(item).join('') + '</ul>' +
       (off ? '<p class="muted small">' + (off === 1 ? '1 rule is' : off + ' rules are') + ' off, or not used for this kind of meal, so ' + (off === 1 ? 'it isn\'t' : 'they aren\'t') + ' checked.</p>' : '') + '</details>';
     return ui.card({ title: 'Checks', body: body });
   }
@@ -118,6 +118,8 @@
     var text = (n[2] || '') + ' ' + (n[0] || '');
     var who = (SM.state.directory || []).filter(function (p) { return p.name === n[1]; });
     if (/add them to Not attending/i.test(text) && who.length === 1) return ui.button('Not coming', { size: 'small', action: 'needNotComing', attrs: { 'data-id': who[0].id } });
+    // Left out because of what they wrote: People has "Seat them anyway".
+    if (/^Left out: wrote/.test(n[2] || '')) return ui.button('Open People', { size: 'small', action: 'go', attrs: { 'data-view': 'people' } });
     if (/faculty form|Faculty list|Colleague|guest/i.test(text)) return ui.tabLink('Faculty', 'Open answers', { size: 'small' });
     if (/No faculty at this table/i.test(text)) return ui.button('Open table', { size: 'small', action: 'openTable', attrs: { 'data-table': String(n[1]).replace(/\D+/g, '') } });
     return '';
@@ -185,7 +187,7 @@
         '<h3 class="subhead">Students</h3><ul class="list">' + students.map(personRow).join('') + '</ul>';
     }
     var n = everyone.length;
-    SM.panel.open({ key: 'table-' + num, title: 'Table ' + num, sub: n + ' of ' + t.seats + ' seats' + (n > t.seats ? ' · ' + (n - t.seats) + ' too many' : '') + (t.row ? ' · row ' + t.row : ''), body: body });
+    SM.panel.open({ key: 'table-' + num, title: 'Table ' + num, sub: n + ' of ' + SM.plural(t.seats, 'seat') + (n > t.seats ? ' · ' + (n - t.seats) + ' too many' : '') + (t.row ? ' · row ' + t.row : ''), body: body });
   }
   function checkPanel(i) {
     var r = SM.state.last.check[i];

@@ -22,7 +22,7 @@
     });
     var legend = '<div class="room-legend"><span><i></i>Set</span><span><i class="is-off"></i>Not set</span><span class="how">Click a table to set or clear it, or drag across several.</span></div>';
     var line = SM.figures([[set.length, set.length === 1 ? 'table' : 'tables'], [seats, 'seats'], coming === null ? null : [coming, 'coming']], { small: true });
-    var warn = short ? ui.notice({ tone: 'warn', lines: ['There are ' + (coming - seats) + ' more people coming than seats. Set more tables, or add seats at each table.'] }) : '';
+    var warn = short ? ui.notice({ tone: 'warn', lines: [(coming - seats === 1 ? 'There is 1 more person' : 'There are ' + (coming - seats) + ' more people') + ' coming than seats. Set more tables, or add seats at each table.'] }) : '';
     return ui.card({ title: 'Tables', body: map + legend + '<div class="tables-count">' + line + '</div>' + (warn ? '<div style="margin-top:var(--s4)">' + warn + '</div>' : '') });
   }
 
