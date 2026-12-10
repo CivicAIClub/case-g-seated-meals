@@ -279,6 +279,80 @@ Cayden wants the dashboard to look like it belongs to Pomfret School, closer to 
 - `/kit` shows every token with its value, the type sizes, the big numbers and every component in the new look, including the room map's states. Its picture is `docs/screens/kit.png` (`node scripts/screens.cjs --full kit=/kit`), for developers; the how-to doesn't use it.
 - **(check)** The 17 pictures in `docs/screens/` were retaken with `node scripts/walkthrough.cjs` at 1440 by 900 (the phone at 390 wide), same names, no console errors. The walkthrough now waits for a button's hover color to fade and takes the cursor out of the date box before each picture, so no button shows its pressed crimson and no date shows the browser's blue highlight. On a phone the big numbers sit two by two.
 
+### Dec 10: speed and clarity
+
+Testing the live dashboard on the real data (about 350 students, with Students and Past event as IMPORTRANGE tabs) found five things to fix before Mr. Gibbs uses it: it was slow (about 25 seconds to open, 35 to sort), faculty who wrote they won't be there were still seated, a page left open could put old settings back, on and off were hard to tell apart, and a few small things. Nothing else about how it works changed. Where this section and the Pomfret look section differ (the form boxes, the choice cards, the switches), this one wins.
+
+**Speed.** Every read of a tab costs time in Apps Script, and an IMPORTRANGE tab costs the most. Before, one click read the same tabs two or three times and built the model up to five times.
+
+- Each `SM_api` call keeps what it read in a cache that lives for that call only (`smTab_` in Main.gs). A tab is read at most once, unless a write helper wrote it: each write helper marks only the tabs it wrote, and `setSettings_` that changes no cell writes nothing and marks nothing. The tabs are found with one `getSheets()` per call.
+- The model (`readWorkbook`) is built once per call and shared with the state parts. It is built again only after a write to a tab it reads (Not attending, say), so the state that comes back shows the change.
+- The two questions, "Sort again?" and "Save to the year?", read only what they need (Event and two tabs) and build nothing. A question's answer carries no state, since nothing changed; the page keeps the one it has.
+- Opening no longer reads Past event; only Add a past event does.
+- Reads per action, on the practice data with one past dinner (`tests/reads.test.cjs` runs the same steps and fails if any action reads more than this, or reads a tab twice without writing it in between). Before is PR 9 as merged.
+
+| Action | Reads before | Reads after | Models built before → after |
+|---|---|---|---|
+| Open the dashboard, before a Sort | 12 | 10 | 2 → 1 |
+| Change a setting | 23 | 11 | 2 → 1 |
+| Sort, first time | 37 | 14 | 3 → 1 |
+| Open the dashboard, after a Sort | 15 | 14 | 2 → 1 |
+| Sort again? (the question) | 27 | 3 | 3 → 0 |
+| Sort again | 39 | 14 | 3 → 1 |
+| Shuffle | 40 | 15 | 3 → 1 |
+| Check again | 39 | 14 | 3 → 1 |
+| Match a pasted list | 27 | 14 | 3 → 1 |
+| Not coming: add | 51 | 15 | 3 → 2 |
+| Not coming: remove | 39 | 15 | 2 → 1 |
+| Move a person | 51 | 15 | 3 → 1 |
+| Keep in place | 51 | 16 | 3 → 1 |
+| Let go | 51 | 16 | 3 → 1 |
+| Make the lists | 43 | 15 | 4 → 1 |
+| Print | 33 | 15 | 3 → 1 |
+| The year | 32 | 15 | 3 → 1 |
+| Save to the year? (the question) | 44 | 3 | 2 → 0 |
+| Save to the year | 56 | 18 | 3 → 1 |
+| New meal | 29 | 14 | 5 → 1 |
+
+  The reads left are mostly one read of each tab the meal uses. A tab read twice in one action is always one the action wrote in between (Event after a new shuffle number, Not attending after adding someone).
+- **(check)** The targets (open under 10 seconds, a click under 8, Sort and Make the lists under 15) can only be timed in the live spreadsheet. The read counts fell by two thirds or more on every click, so they should be close, but the IMPORTRANGE tabs are still read once per click.
+- While the script works, the button says what's happening, in plain words: "Sorting, about 15 seconds", "Making the lists, about 15 seconds", "Reading the spreadsheet, about 10 seconds" while the page opens, and so on (`SM.BUSY_WORDS` in app.js). A move, keep or let go says it in the top bar, where "Saved" shows. The times are the targets, not measured.
+
+**Faculty who wrote they're not coming.**
+
+- An answer to the colleagues question or the OTHER question that says they won't be there now leaves them out by default. It catches: not attending or coming, won't be there, on (paternity, maternity, parental, medical or family) leave, paternity or parental leave alone, sabbatical, can't make it or attend, away that week or day, will be away, honeymoon, vacation, traveling or travelling, out of town, out of the country, will miss (it, this dinner, Candlelight, the meal), and missing it. Cayden added honeymoon through "missing it" on Dec 10.
+- **(check)** It doesn't catch these, which mean something else: "eating early for rehearsal" (the Festival Chorus setting decides those), guests or family "from out of town", "out of town guests", a partner or family member who is away or traveling ("my wife is traveling"), and "I will miss my old advisees". Anything it misses can still be added to Not coming by hand, and anything it catches wrongly has Seat them anyway.
+- People lists them under "Not coming, from what they wrote", with their words, and a **Seat them anyway** button. That choice is saved for this meal only, in a new Seat anyway column in SM Meals (the program's own tab), so it holds through every Sort, Shuffle and Check again. The next meal starts with nobody on it, so they are left out again until someone says otherwise. **Leave them out** undoes it. People's Set aside counts them.
+- SM Needs you says: `Left out: wrote "…". If that's wrong, seat them from People.` On Seating, that row has an **Open People** button.
+- Someone who answered the form twice: today the later answer is used. If an earlier answer says they're not coming and the later one doesn't say so, they are still left out by default (Cayden's call, Dec 10), and People and SM Needs you give the earlier note and its date ("in an earlier answer, Sun, Nov 1, 2026"; Needs you also gives the row). **(check)** Only a written note carries over: an earlier "NO" to "Do you participate in Seated Meals?" followed by a later "YES" is read as coming, as before.
+- An answer from someone not on Faculty list no longer says "Seated anyway" when they are left out.
+
+**Settings from an old page.** The page used to send every setting with every click, so a page left open could write old values back over changes made since in the spreadsheet or another window.
+
+- Now the page sends only the settings the person changed, as `{ key: { was, now } }`, plus a fingerprint of the Event, Rules and Tables tabs it was drawn from. If the tabs haven't changed, the change is saved. If they have, a change whose "was" no longer matches the tab is a conflict: the script writes nothing at all and answers "These settings changed in the spreadsheet since this page opened. Reload to see them." The page shows that with a Reload button and stops saving. With no overlap, only the person's changes are written and everything else in the tabs stays as it is.
+- If the tab already says what the person is setting, it isn't a conflict. Waiter and assistant forms compare as a set, and every form counts the same as All.
+- Sort, Shuffle, Check again and Make the lists send the same changes first, and stop the same way.
+- **(check)** A page that is open when the new version goes live still sends the old way. The script refuses that with "This page is from an older version of Seated Meals. Reload it, then make the change again." and writes nothing, so anyone with the dashboard open has to reload once after the update.
+- The page's copy of the flat keys (`SM.flat` in app.js) and the script's (`SMPanel.flat`) are checked against each other in `tests/settings.test.cjs`, which runs the page's own code against the fake spreadsheet.
+
+**On and off, by shape and word.** Never by shade alone, and still Pomfret's colors and square corners.
+
+- Switches (each rule and the three faculty settings): on is a crimson track with the knob at the right and the word "On"; off is a white track with a gray edge, the knob at the left and "Off". The word comes from the stylesheet, so it changes the moment the switch is clicked; a screen reader hears the switch's own on or off. An off rule's words are the quieter gray (6.45:1 on white) with "Off" beside its switch.
+- Checkboxes (the who-waits form boxes and the ticks in a pasted list): ticked is a crimson box with a white check mark; not ticked is an empty white box with an ink edge. The form's square now stays filled either way, since it says which form, not whether it is on. A form box that's on also has an ink edge and black words; off has a light edge and gray words.
+- Choice cards ("How tables are built"): the one picked has a 2 px crimson edge and a filled crimson dot; the other a light hairline and an empty dot. The other round choices (which person a pasted name meant, and New meal's save-first question) use the same dot. The round dot is the one new exception to square corners, so it never reads as a checkbox (`tests/look.test.cjs`).
+- Set up's room map: a table that is set is a solid ink circle with a white number; a table not set is a light dashed circle with a gray number. The legend says "Set: a solid circle" and "Not set: a dashed circle".
+- **(check)** Seating's room map keeps thin outlined circles, because each table there shows its head count and a check's square, which read better on paper than on ink. A table not set is dashed there too.
+- No browser-drawn boxes are left (`accent-color` is gone), so they look the same in every browser. `tests/controls.test.cjs` draws Set up, People and Share from the page's own code and checks each kind of control.
+
+**Small fixes.**
+
+- The "Get the dashboard link" box is 600 by 480 (was 560 by 300), which fits the link and its buttons without scrolling; it needs about 430 px.
+- **(check)** On Share, "The lists", "Print" and "After the meal" were already built the same way: each is a section label with the same 1 px black rule under it, from the same code. In Chromium all three rules show at 67% to 150% zoom and at every width tried, so this couldn't be reproduced. A test now checks the three headings stay identical. If the rules are still missing, the browser and zoom it happens in would help.
+- Counting messages say "1 table", "1 seat", "1 person", "1 rule", "1 failure, 1 warning" and so on, never "1 tables".
+- The script refuses dates that don't exist, like 2026-02-30 or 2027-04-31, in Set up's date and in New meal. February 29 is fine in leap years.
+- New tests: `reads.test.cjs` (reads per action), `not-coming.test.cjs`, `settings.test.cjs` and `controls.test.cjs`. The preview's practice data (`npm run preview`, not the paste file) now has two faculty who wrote they won't be there, one in an earlier answer, so People shows the new list. That's why the pictures say 67 faculty instead of 69.
+- **(check)** The 17 pictures in `docs/screens/` and `kit.png` were retaken at 1440 by 900 with the same stand-in fonts. People (`03-people.png`) is now the whole page, so it shows the new list. Set up's picture shows every kind of on/off control in both states.
+
 ## Done checklist
 
 - [x] npm test passes locally, and every test file in the spec exists.

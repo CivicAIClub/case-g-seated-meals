@@ -17,6 +17,13 @@ The top bar shows the meal you're working on, and the account you're signed in w
 - **Rules, most important first.** Drag a rule to change its place, or switch it off. When two rules can't both be met, the higher one wins.
 - **Faculty.** "Seat Festival Chorus faculty" is off for Candlelight, because they eat early. Every other meal turns it on.
 
+What on and off look like, everywhere on the page:
+
+- **Switches** (each rule, and the three faculty settings): on is a crimson bar with the white square at the right and the word **On**. Off is a white bar with a gray edge, the square at the left, and the word **Off**. A rule that's off also has gray words.
+- **Boxes** (the forms under Who waits, and the names in a pasted list): ticked is a crimson box with a white check mark. Not ticked is an empty white box.
+- **How tables are built:** the one picked has a crimson edge and a filled crimson dot. The other has a thin edge and an empty dot.
+- **Tables:** a table that's set is a solid dark circle. A table that isn't is a light dashed circle.
+
 ## 2. People
 
 ![Pasting a list of people who aren't coming](screens/02-paste-not-coming.png)
@@ -27,11 +34,13 @@ Press **Paste a list** and paste names, one per line, in any form ("Pat Example"
 
 The numbers at the top are who's coming now. To add one person, type their name under "Not coming", pick them from the list, and press **Add**. "Every meal" is for someone away all term.
 
+Lower on the page, **Not coming, from what they wrote** lists faculty who answered the form but wrote that they won't be there, like "I will be on paternity leave" or "Traveling that week, sorry". They aren't seated. Their words are shown so you can check. If one of them is coming after all, press **Seat them anyway**: they are seated from the next Sort, for this meal only (the next meal leaves them out again until you say otherwise). **Leave them out** undoes it. If someone answered the form twice and only the earlier answer said they won't be there, it still counts, and the row says "in an earlier answer" with its date.
+
 ## 3. Seating
 
 ![Seating before the sort](screens/04-seating-before.png)
 
-Press **Sort**. It takes a few seconds.
+Press **Sort**. It takes about 15 seconds, and the button says "Sorting" while it works.
 
 ![Seating after the sort](screens/05-seating-sorted.png)
 
