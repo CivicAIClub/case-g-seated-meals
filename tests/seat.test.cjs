@@ -185,7 +185,8 @@ test('Together keeps groups whole when they fit, and splits a big group over nei
   assert.deepEqual(tablesOf('Pebble').length, 1, 'a group that fits stays whole');
   assert.deepEqual(tablesOf('Cedar').length, 1);
   const big = tablesOf('Lantern');
-  assert.equal(big.length, 2, 'split over as few tables as possible');
+  // 24 people at 5 tables: every table has 4 or 5, so Lantern's 15 (with the advisor) need 3.
+  assert.equal(big.length, 3, 'split over as few tables as even tables allow');
   assert.ok(SMSeat.neighborsInOneRow(big, result.ctx), 'at neighboring tables in one row');
   assert.ok(big.includes(tableOf(result)['lantern.advisor@example.org']), 'the advisor sits with the advisory');
   assert.equal(result.check.rows.find(r => r.rule.startsWith('Rule 5:')).result, 'Pass');
@@ -196,4 +197,59 @@ test('Together on the practice data seats everyone and meets rule 5', () => {
   const { result } = practiceSort({ event: { Sort: 'Together' } });
   assert.equal(result.check.failures, 0);
   assert.equal(result.check.rows.find(r => r.rule.startsWith('Rule 5:')).result, 'Pass');
+});
+
+// ---------- Together with groups bigger than a table (task 4) ----------
+
+// Checks the spec's step 4 for a Together result: every table within one person of the others,
+// or within two with the reason in SM Check. A group split over tables is either too big for one
+// table or named in SM Check with the reason.
+function evenTogether(result, label) {
+  const t = perTable(result), totals = Object.values(t).map(x => x.total);
+  const spread = Math.max(...totals) - Math.min(...totals);
+  const even = result.check.rows.find(r => r.rule === 'Tables evenly filled (within one person)');
+  assert.ok(spread <= 2, label + ': tables within two people, got ' + spread);
+  if (spread === 2) {
+    assert.equal(even.result, 'Warning', label);
+    assert.match(even.details, /two more people than others so that .+ can each sit at one table/, label + ': SM Check says why');
+  } else assert.equal(even.result, 'Pass', label);
+  Object.values(t).forEach(x => assert.ok(x.adults >= 1, label + ': every table has faculty'));
+  assert.equal(result.check.failures, 0, label);
+  const most = Math.max(...totals), tables = {}, size = {};
+  for (const r of result.rows) {
+    const g = r.person && r.person.group;
+    if (!g) continue;
+    size[g] = (size[g] || 0) + 1;
+    if (r.kind === 'Student') (tables[g] = tables[g] || new Set()).add(r.table);
+  }
+  const notes = result.check.rows.filter(r => r.result !== 'Pass').map(r => r.details).join('\n');
+  Object.entries(tables).filter(([, s]) => s.size > 1).forEach(([g, s]) => {
+    assert.ok(size[g] > most - 1 || notes.includes('"' + g + '"'), label + ': ' + g + ' (' + size[g] + ') split over ' + [...s].join(', ') + ' with no reason in SM Check');
+  });
+  return spread;
+}
+
+for (const by of ['Sport', 'Advisory']) {
+  test('Together by ' + by + ' on the practice data keeps tables within one person, or two with the reason', () => {
+    const { result } = practiceSort({ event: { Sort: 'Together', 'Together by': by } });
+    evenTogether(result, by);
+    assert.equal(result.rows.filter(r => r.person).length, result.ctx.students.length + result.ctx.adults.length, 'everyone seated');
+  });
+}
+
+test('Together seats a 28-person team at 10-seat tables with every table within one person', () => {
+  const students = [];
+  for (let i = 0; i < 28; i++) students.push(student('Team' + i, 'Rowland', { team: 'Rowing - Open', advisory: 'A' + (i % 4) }));
+  for (let i = 0; i < 52; i++) students.push(student('Kid' + i, 'Smallwood', { team: 'Club ' + (i % 13), advisory: 'B' + (i % 6) }));
+  const faculty = [];
+  for (let i = 0; i < 10; i++) faculty.push(answer('Adult' + i + ' Facwood'));
+  const tables = [];
+  for (let i = 1; i <= 10; i++) tables.push([i, i <= 5 ? 'A' : 'B', 'Yes', 10]);
+  const result = SMSeat.sort(SMRead.readWorkbook(workbook({ students, faculty, tables, event: { Sort: 'Together', 'Together by': 'Sport' } })));
+  assert.ok(evenTogether(result, '28-person team') <= 1, 'within one person');
+  const team = [...new Set(result.rows.filter(r => r.person && r.person.group === 'Rowing - Open').map(r => r.table))];
+  assert.ok(SMSeat.neighborsInOneRow(team, result.ctx), 'the team sits at neighboring tables in one row');
+  for (let i = 0; i < 13; i++) {
+    assert.equal(new Set(result.rows.filter(r => r.person && r.person.group === 'Club ' + i).map(r => r.table)).size, 1, 'Club ' + i + ' stays whole');
+  }
 });

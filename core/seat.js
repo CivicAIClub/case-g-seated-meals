@@ -306,7 +306,10 @@ var SMSeat = (function () {
   function seatAdults(ctx, board, units) {
     var T = ctx.tables.length, cap = Math.max(ctx.ev.adultsPerTable, Math.ceil(ctx.totalMembers / T));
     var remaining = sum(units.filter(function (u) { return u.table === null; }), function (u) { return u.members.length; });
-    function place(u, num, why) { board.addUnit(u, num); remaining -= u.members.length; if (!u.why) u.why = why; }
+    // In the Together sort, ctx.quota says how many fillers (faculty who come alone) each table
+    // gets. Each one seated uses up one there.
+    var quota = ctx.quota;
+    function place(u, num, why) { board.addUnit(u, num); if (quota) quota[num] -= u.seats; remaining -= u.members.length; if (!u.why) u.why = why; }
     function emptyTables() { return ctx.tables.filter(function (tb) { return board.t[tb.num].adults === 0; }).length; }
     // Tables this unit may go to: room for all its seats, under the adult cap if possible, and an
     // empty table when the adults left are only just enough to give every table one.
@@ -315,6 +318,9 @@ var SMSeat = (function () {
       // The family rule comes first; it gives way only when no table is left that keeps it.
       var own = board.familyFree(u, list);
       if (own.length) list = own;
+      // Then the plan's tables only, unless none is left.
+      var planned = quota ? list.filter(function (tb) { return quota[tb.num] >= u.seats; }) : list;
+      if (planned.length) list = planned;
       var underCap = list.filter(function (tb) { return board.t[tb.num].adults + u.members.length <= cap; });
       if (underCap.length) list = underCap;
       var empty = emptyTables();
@@ -355,6 +361,8 @@ var SMSeat = (function () {
     pending.filter(function (u) { return u.isNew; }).forEach(function (u) {
       if (u.table === null) {
         var withMentor = candidates(u).filter(function (tb) { return mentorAt(tb.num); });
+        // A mentor's table over the adult cap still beats no mentor.
+        if (!withMentor.length) withMentor = board.familyFree(u, ctx.tables.filter(function (tb) { return mentorAt(tb.num) && board.room(tb.num) >= u.seats; }));
         if (!seat(u, 'New faculty, seated with a mentor', withMentor.length ? withMentor : null)) return;
       }
       if (mentorAt(u.table)) return;
@@ -445,8 +453,11 @@ var SMSeat = (function () {
   }
 
   // Groups students by the Together by column. Faculty whose Faculty list group matches sit with
-  // that group. A group bigger than a table is split over as few neighboring tables in one row as
-  // possible; other groups fill the remaining seats largest first, whole when they fit.
+  // that group. Faculty with no group are spread over the tables first, as in the Mixed sort.
+  // Then the groups are poured into the tables in room order so that every table ends within one
+  // person of the others (see pour). A group bigger than a table flows over neighboring tables in
+  // one row; smaller groups sit whole. If that can't all hold, tables may differ by two people so
+  // more groups stay whole, and SM Check says which group was split and why.
   function seatTogether(ctx, board, students, units) {
     var byLabel = {}, groups = [], label = ctx.model.together.label;
     students.filter(function (s) { return board.at[s.id] === undefined; }).sort(byKey).forEach(function (s) {
@@ -467,56 +478,304 @@ var SMSeat = (function () {
         return;
       }
     });
-    groups.forEach(function (g) { g.size = g.students.length + sum(g.units, function (u) { return u.seats; }); });
-    var total = sum(ctx.tables, function (tb) { return board.t[tb.num].used; }) + sum(groups, function (g) { return g.students.length; }) +
-      sum(units.filter(function (u) { return u.table === null; }), function (u) { return u.seats; });
-    var level = Math.max(1, Math.ceil(total / ctx.tables.length));
-    var freeAdults = sum(units.filter(function (u) { return u.table === null && !groups.some(function (g) { return g.units.indexOf(u) >= 0; }); }), function (u) { return u.members.length; });
-    var current = null;
-    // A table with no faculty keeps one seat for a faculty member while some are still to be
-    // seated, unless the group being placed brings its own.
-    function reserve(tb) { return board.t[tb.num].adults === 0 && freeAdults > 0 && !(current && current.units.length) ? 1 : 0; }
-    // Room up to the even fill level, so every table keeps space for its share of people.
-    function roomL(tb) { var t = board.t[tb.num]; return Math.min(t.seats, level) - t.used - reserve(tb); }
-    function roomS(tb) { return board.room(tb.num) - reserve(tb); }
+    // A group whose advisor is at a family table sits there with them. Any other faculty of that
+    // group can't join that table (the family rule), so they are seated like faculty with no group.
+    groups.forEach(function (g) {
+      if (g.home) g.units = [];
+      g.units.forEach(function (u) { u.inGroup = true; });
+      g.size = g.students.length + sum(g.units, function (u) { return u.seats; });
+    });
 
-    function placeIn(g, tables, why) {
-      g.units.slice().sort(function (a, b) { return b.seats - a.seats || byKey(a, b); }).forEach(function (u) {
-        // Only at a table that keeps the family rule; otherwise they are seated with the rest of
-        // the faculty afterwards.
-        var own = board.familyFree(u, tables.filter(function (x) { return board.room(x.num) >= u.seats; }));
-        var tb = own.sort(function (a, b) { return board.t[a.num].adults - board.t[b.num].adults || roomL(b) - roomL(a) || a.num - b.num; })[0];
-        if (tb) { board.addUnit(u, tb.num); u.why = why; }
-      });
-      g.students.forEach(function (s) {
-        var tb = tables.filter(function (x) { return roomS(x) > 0; }).sort(function (a, b) { return roomL(b) - roomL(a) || a.num - b.num; })[0];
-        if (!tb) tb = ctx.tables.filter(function (x) { return roomS(x) > 0; }).sort(function (a, b) { return roomL(b) - roomL(a) || a.num - b.num; })[0];
-        if (!tb) tb = ctx.tables.filter(function (x) { return board.room(x.num) > 0; }).sort(function (a, b) { return a.num - b.num; })[0];
-        if (!tb) { couldNotSeat(ctx, s, 'No table had a free seat. Add a table or seats in the Tables tab.'); return; }
-        board.person(s, tb.num, 1); s.why = why;
+    // Faculty with no group. Those who come alone (not a mentor or new) are "fillers": the plan
+    // gives each table the number of them it needs, to have a faculty member and to even out the
+    // tables, and seatAdults then picks which of them sits where. The others (households, mentors,
+    // new faculty) are seated first. New faculty need a mentor at their table: when there are more
+    // of them than mentors with no group, the rest wait for a seat the plan keeps next to a mentor
+    // who sits with a group.
+    var free = units.filter(function (u) { return u.table === null && !u.inGroup; });
+    var fillers = free.filter(function (u) { return u.seats === 1 && !u.isNew && !u.isMentor; });
+    var freeMentors = free.filter(function (u) { return u.isMentor; }).length;
+    var groupMentors = groups.some(function (g) { return g.units.some(function (u) { return u.isMentor; }); });
+    var waiting = groupMentors ? free.filter(function (u) { return u.isNew; }).sort(byKey).slice(freeMentors) : [];
+    seatAdults(ctx, board, free.filter(function (u) { return waiting.indexOf(u) < 0 && fillers.indexOf(u) < 0; }));
+
+    var plan = bestPour(ctx, board, groups, fillers.length, waiting.length);
+    ctx.quota = applyPour(ctx, board, plan, label);
+    seatAdults(ctx, board, fillers);
+    ctx.quota = null;
+    // New faculty who waited, and anyone the plan couldn't seat with their group.
+    seatAdults(ctx, board, units.filter(function (u) { return u.table === null; }));
+    balanceTogether(ctx, board, units);
+    explainPour(ctx, plan, label);
+  }
+
+  // Tries fill levels from tightest to loosest: every table within one person of the others
+  // ([even, even + 1], where even is everyone ÷ tables, rounded down), then within two
+  // ([even, even + 2], then [even - 1, even + 1]). It stops at the first level where pour has no
+  // problems; otherwise it takes the level with the fewest, the tighter one on a tie.
+  function bestPour(ctx, board, groups, fillers, waiting) {
+    var total = sum(ctx.tables, function (tb) { return board.t[tb.num].used; }) + sum(groups, function (g) { return g.size; }) + fillers + waiting;
+    var even = Math.floor(total / ctx.tables.length), levels = [[even, even + 1], [even, even + 2], [even - 1, even + 1]], best = null, first = null;
+    for (var i = 0; i < levels.length; i++) {
+      var plan = pour(ctx, board, groups, Math.max(0, levels[i][0]), levels[i][1], fillers, waiting);
+      if (!first) first = plan;
+      if (!best || plan.problems.length < best.problems.length) best = plan;
+      if (!best.problems.length) break;
+    }
+    best.tighter = first;
+    return best;
+  }
+
+  // Works out, without seating anyone yet, how many people of each group sit at which table, and
+  // how many fillers (faculty who come alone, see seatTogether) each table gets, so that every
+  // table ends with between lo and hi people (never more than its Seats).
+  //
+  // It walks the tables in room order and fills each one to lo, like pouring water. "extra" is how
+  // many people may still go over lo, once every table has lo. A table goes over lo only when that
+  // fits a group exactly, or when the tables after it couldn't take the extra people otherwise.
+  // At each table, in this order:
+  //   0. a table with no faculty takes a group with faculty if one fits, else a filler;
+  //   1. the group being poured (one too big for a table) carries on;
+  //   2. one group that fills the table exactly, else two that do together, else one group and
+  //      fillers for the last seat or two;
+  //   3. the largest group that fits, when a group too big for a table is still to come (it fills
+  //      the rest);
+  //   4. fillers, when no group fits;
+  //   5. otherwise a group starts pouring: the largest that still ends in this row of neighboring
+  //      tables, else the smallest.
+  // A group's faculty never go to a family table (the family rule), and go to its tables with no
+  // faculty first. A seat is kept next to each mentor with a group for a new faculty member who
+  // waited (see seatTogether). Fillers left at the end go where there is still room.
+  function pour(ctx, board, groups, lo, hi, fillers, waiting) {
+    var used = {}, adult = {}, family = {}, start = {}, quota = {};
+    ctx.tables.forEach(function (tb) {
+      var t = board.t[tb.num];
+      used[tb.num] = start[tb.num] = t.used; adult[tb.num] = t.adults > 0; family[tb.num] = t.familyUnits > 0; quota[tb.num] = 0;
+    });
+    function loOf(tb) { return Math.min(lo, tb.seats); }
+    function hiOf(tb) { return Math.min(hi, tb.seats); }
+    // Neighbors are tables in the same row with consecutive numbers: "stretch" numbers each such
+    // stretch of tables in room order.
+    var stretch = {}, s = 0;
+    ctx.tables.forEach(function (tb, i) {
+      var prev = ctx.tables[i - 1];
+      if (prev && (prev.row !== tb.row || tb.num !== prev.num + 1)) s++;
+      stretch[tb.num] = s;
+    });
+    var total = sum(ctx.tables, function (tb) { return used[tb.num]; }) + sum(groups, function (g) { return g.size; }) + fillers + waiting;
+    var extra = total - sum(ctx.tables, function (tb) { return Math.max(loOf(tb), used[tb.num]); });
+    // A group that fits some table's Seats with the people there before the groups (and a seat for
+    // faculty if it brings none) should stay whole; splitting it is a problem.
+    function couldBeWhole(g) {
+      return ctx.tables.some(function (tb) {
+        return start[tb.num] + g.size + (!adult[tb.num] && !g.units.length ? 1 : 0) <= tb.seats && !(g.units.length && family[tb.num]);
       });
     }
-    groups.sort(function (a, b) { return b.size - a.size || a.key - b.key; }).forEach(function (g) {
-      var why = label + ': ' + g.label;
-      current = g;
-      if (g.home && (roomL(g.home) >= g.size || roomS(g.home) >= g.size)) { placeIn(g, [g.home], why); return; }
-      // Whole at one table: first fit by room order, at the even fill level if possible, else up to Seats.
-      var whole = ctx.tables.filter(function (tb) { return roomL(tb) >= g.size; })[0] || ctx.tables.filter(function (tb) { return roomS(tb) >= g.size; })[0];
-      if (whole) { placeIn(g, [whole], why); return; }
-      // Split over as few neighboring tables in one row as possible, walking the rows from A.
-      var maxSeats = Math.max.apply(null, ctx.tables.map(function (tb) { return tb.seats; }));
-      for (var k = Math.max(2, Math.ceil(g.size / maxSeats)); k <= ctx.tables.length; k++) {
-        var all = runs(ctx, k);
-        var run = all.filter(function (r) { return sum(r, roomL) >= g.size && r.every(function (tb) { return roomL(tb) > 0; }); })[0] ||
-          all.filter(function (r) { return sum(r, roomS) >= g.size && r.every(function (tb) { return roomS(tb) > 0; }); })[0];
-        if (run) { placeIn(g, run, why); return; }
+    var pending = groups.slice().sort(function (a, b) { return b.size - a.size || a.key - b.key; });
+    var parts = [], open = null, problems = [];
+    groups.forEach(function (g) { g.part = null; });
+    function partOf(g) {
+      if (!g.part) { g.part = { g: g, pieces: [], how: 'whole' }; parts.push(g.part); }
+      return g.part;
+    }
+    function seats(tb, n) {
+      extra -= Math.max(0, used[tb.num] + n - loOf(tb)) - Math.max(0, used[tb.num] - loOf(tb));
+      used[tb.num] += n;
+    }
+    // Fillers never go to a family table (the family rule).
+    function fill(tb, n) { n = Math.min(n, fillers); if (n <= 0 || family[tb.num]) return; seats(tb, n); quota[tb.num] += n; fillers -= n; adult[tb.num] = true; }
+    function put(g, tb, n) {
+      var part = partOf(g), last = part.pieces[part.pieces.length - 1], piece = { num: tb.num, count: n, units: [] };
+      if (last && stretch[last.num] !== stretch[tb.num]) part.crossed = true;
+      part.pieces.push(piece);
+      seats(tb, n);
+      // Faculty with the group: all of them when the whole group sits here, else one to this
+      // table if it has none and they fit. Never at a family table.
+      if (!family[tb.num]) {
+        var mine = g.units.filter(function (x) { return !x.planned; });
+        if (n < g.size) mine = adult[tb.num] ? [] : mine.filter(function (x) { return x.seats <= n; }).slice(0, 1);
+        mine.forEach(function (x) { x.planned = true; piece.units.push(x); adult[tb.num] = true; });
       }
-      var spread = ctx.tables.filter(function (tb) { return roomL(tb) > 0; });
-      placeIn(g, spread.length ? spread : ctx.tables, why);
-      current = null;
-      ctx.notes.push(label + ' "' + g.label + '" could not fit at neighboring tables in one row, so it is split across rows.');
+      // A seat next to a mentor for a new faculty member who waited.
+      if (waiting > 0 && piece.units.some(function (x) { return x.isMentor; }) && used[tb.num] < hiOf(tb)) { seats(tb, 1); waiting--; }
+      pending = pending.filter(function (x) { return x !== g; });
+    }
+    // A group fits a table if it has room, keeping a seat for a filler when the table has no
+    // faculty and the group brings none.
+    function fitsHere(g, tb, room) {
+      var forFaculty = !adult[tb.num] && !family[tb.num] && !g.units.length && fillers > 0 ? 1 : 0;
+      return g.size + forFaculty <= room && !(g.units.length && family[tb.num]);
+    }
+    // Fillers that must stay for tables still to come with no faculty and no group bringing any.
+    function spareFillers(i) {
+      var bare = ctx.tables.slice(i + 1).filter(function (x) { return !adult[x.num] && !family[x.num]; }).length;
+      var bringing = pending.filter(function (g) { return g.units.length; }).length;
+      return Math.max(0, fillers - Math.max(0, bare - bringing));
+    }
+
+    ctx.tables.forEach(function (tb, i) {
+      var later = ctx.tables.slice(i + 1);
+      for (var guard = 0; guard < 100; guard++) {
+        var overLater = sum(later, function (x) { return Math.max(0, hiOf(x) - Math.max(loOf(x), used[x.num])); });
+        var toLo = Math.max(0, loOf(tb) - used[tb.num]);
+        var room = Math.min(hiOf(tb) - used[tb.num], toLo + Math.max(0, extra));
+        var need = Math.min(room, toLo + Math.max(0, extra - overLater));
+        if (room <= 0) return;
+        // 0. Faculty for a table with none.
+        if (!adult[tb.num] && !family[tb.num] && !(open && open.g.units.some(function (u) { return !u.planned; })) &&
+            !pending.some(function (g) { return g.units.length && fitsHere(g, tb, room); }) && fillers > 0) { fill(tb, 1); continue; }
+        // 1. The group being poured carries on. It takes up to room when it couldn't otherwise end
+        //    in this stretch of neighbors.
+        if (open) {
+          var stretchLo = sum(later.filter(function (x) { return stretch[x.num] === stretch[tb.num]; }), function (x) { return Math.max(0, loOf(x) - used[x.num]); });
+          var n = open.left <= room ? open.left : open.left > need + stretchLo ? room : need;
+          if (n <= 0) return;
+          open.left -= n; put(open.g, tb, n);
+          if (!open.left) open = null;
+          continue;
+        }
+        if (need <= 0) return;
+        if (!pending.length) { fill(tb, Math.min(need, fillers)); return; }
+        var wantFaculty = !adult[tb.num] && !family[tb.num], usable = family[tb.num] ? 0 : spareFillers(i);
+        function prefer(list) {
+          function has(x, f) { return (x.length ? x : [x]).some(f); }
+          return list.filter(function (x) { return has(x, function (g) { return g.home === tb; }); })[0] ||
+            (wantFaculty && list.filter(function (x) { return has(x, function (g) { return g.units.length; }); })[0]) || list[0];
+        }
+        // 2. One group that fills the table exactly, else two, else one and a filler or two.
+        var pick = prefer(pending.filter(function (g) { return fitsHere(g, tb, room) && g.size >= need; }));
+        if (!pick) {
+          var pairs = [];
+          for (var a = 0; a < pending.length && pairs.length < 50; a++) {
+            for (var b = a + 1; b < pending.length; b++) {
+              var x = pending[a], y = pending[b], both = x.size + y.size;
+              if (both >= need && both <= room && fitsHere(x, tb, room) && fitsHere(y, tb, room)) pairs.push([x, y]);
+            }
+          }
+          var pair = prefer(pairs);
+          if (pair) { put(pair[0], tb, pair[0].size); put(pair[1], tb, pair[1].size); continue; }
+          var topped = prefer(pending.filter(function (g) { return fitsHere(g, tb, room) && g.size + Math.min(usable, 2) >= need; }));
+          if (topped) { put(topped, tb, topped.size); fill(tb, need - topped.size); continue; }
+        }
+        // 3. The largest group that fits, when a bigger group will fill the rest.
+        if (!pick && pending.some(function (g) { return !fitsHere(g, tb, hiOf(tb) - start[tb.num]); })) {
+          pick = prefer(pending.filter(function (g) { return fitsHere(g, tb, room); }));
+        }
+        if (pick) { put(pick, tb, pick.size); continue; }
+        // 4. Fillers when no group fits.
+        if (usable >= need && !pending.some(function (g) { return fitsHere(g, tb, room); })) { fill(tb, need); return; }
+        // 5. Start pouring a group: the largest that ends in this stretch, else the smallest.
+        var inStretch = room + sum(later.filter(function (x) { return stretch[x.num] === stretch[tb.num]; }), function (x) { return Math.max(0, hiOf(x) - used[x.num]); });
+        var g = pending.filter(function (x) { return x.size <= inStretch; })[0] || pending[pending.length - 1];
+        partOf(g).how = 'poured';
+        open = { g: g, left: g.size };
+      }
     });
-    seatAdults(ctx, board, units.filter(function (u) { return u.table === null; }));
+    // Anyone left (the tables had no room within the level) goes wherever Seats allow.
+    if (open) { open.g.leftOver = open.left; pending.unshift(open.g); }
+    pending.forEach(function (g) {
+      var left = g.leftOver !== undefined ? g.leftOver : g.size;
+      delete g.leftOver;
+      partOf(g).how = 'seats';
+      ctx.tables.forEach(function (tb) { var n = Math.min(left, tb.seats - used[tb.num]); if (n > 0) { put(g, tb, n); left -= n; } });
+    });
+    ctx.tables.forEach(function (tb) { if (fillers > 0) fill(tb, Math.min(fillers, hiOf(tb) - used[tb.num])); });
+    // The group's faculty not yet given a table go to any of its tables with room for them, and a
+    // mentor's table keeps a seat for a new faculty member who waited.
+    parts.forEach(function (part) {
+      part.g.units.forEach(function (u) {
+        if (!u.planned) {
+          var p = part.pieces.filter(function (x) { return !family[x.num] && x.count - sum(x.units, function (v) { return v.seats; }) >= u.seats; })[0];
+          if (p) p.units.push(u);
+        }
+        u.planned = false;
+      });
+      var split = part.pieces.length > 1;
+      if (part.how === 'seats') problems.push(part);
+      else if (split && part.crossed) { part.how = 'rows'; problems.push(part); }
+      else if (split && couldBeWhole(part.g)) { part.how = 'split'; problems.push(part); }
+    });
+    return { lo: lo, hi: hi, parts: parts, problems: problems, quota: quota };
+  }
+
+  // Seats each group where the plan says: its faculty at their tables, then its students, in
+  // shuffle order, into the seats left at each of the group's tables. Returns how many fillers
+  // each table gets, for seatAdults.
+  function applyPour(ctx, board, plan, label) {
+    plan.parts.forEach(function (part) {
+      delete part.g.part;
+      var g = part.g, why = label + ': ' + g.label, i = 0;
+      part.pieces.forEach(function (p) {
+        p.units.forEach(function (u) { if (u.table === null) { board.addUnit(u, p.num); u.why = why; } });
+        var room = p.count - sum(p.units, function (u) { return u.seats; });
+        for (var k = 0; k < room && i < g.students.length; k++, i++) { board.person(g.students[i], p.num, 1); g.students[i].why = why; }
+      });
+      for (; i < g.students.length; i++) {
+        var tb = ctx.tables.filter(function (x) { return board.room(x.num) > 0; })[0];
+        if (!tb) { couldNotSeat(ctx, g.students[i], 'No table had a free seat. Add a table or seats in the Tables tab.'); continue; }
+        board.person(g.students[i], tb.num, 1); g.students[i].why = why;
+      }
+    });
+    return plan.quota;
+  }
+
+  // After the Together sort: a table with students but no faculty takes a faculty member who sits
+  // alone (no guests or household, not locked, not with a mentor or new colleague, not with their
+  // group) from a table with two or more faculty. Then, while one table has two or more people more
+  // than another, someone moves from the fuller to the emptier: such a faculty member (one not
+  // sitting with a colleague they asked for first), or a student whose group already sits at both
+  // tables (so no group is split any further).
+  function balanceTogether(ctx, board, units) {
+    function friendsAt(u) { var n = 0; for (var id in u.wants) if (ctx.unitById[id].table === u.table) n++; return n; }
+    function movable(u) {
+      return u.table !== null && !u.locked && !u.family && !u.isNew && !u.isMentor && !u.inGroup && u.seats === 1 && board.t[u.table].adults >= 2;
+    }
+    function byFriends(a, b) { return friendsAt(a) - friendsAt(b) || byKey(a, b); }
+    function move(u, num) { board.removeUnit(u); board.addUnit(u, num); u.why = 'Spread across tables'; }
+    ctx.tables.forEach(function (tb) {
+      var t = board.t[tb.num];
+      if (t.adults > 0 || t.students === 0 || t.used >= t.seats || t.familyUnits > 0) return;
+      var donor = units.filter(movable).sort(function (a, b) { return friendsAt(a) - friendsAt(b) || board.t[b.table].used - board.t[a.table].used || byKey(a, b); })[0];
+      if (donor) move(donor, tb.num);
+    });
+    var students = ctx.students.filter(function (x) { return !x.locked && board.at[x.id] !== undefined; }).sort(byKey);
+    for (var round = 0; round < ctx.tables.length * 4; round++) {
+      var order = ctx.tables.slice().sort(function (a, b) { return board.t[b.num].used - board.t[a.num].used || a.index - b.index; });
+      var moved = false;
+      for (var i = 0; i < order.length && !moved; i++) {
+        for (var j = order.length - 1; j > i && !moved; j--) {
+          var from = board.t[order[i].num], to = board.t[order[j].num];
+          if (from.used - to.used < 2) break;
+          if (to.used >= to.seats) continue;
+          var u = to.familyUnits === 0 && units.filter(function (x) { return movable(x) && x.table === from.num; }).sort(byFriends)[0];
+          if (u) { move(u, to.num); moved = true; break; }
+          var there = {};
+          students.forEach(function (x) { if (board.at[x.id] === to.num) there[x.group] = true; });
+          var st = students.filter(function (x) { return board.at[x.id] === from.num && there[x.group]; })[0];
+          if (st) { board.person(st, from.num, -1); board.person(st, to.num, 1); moved = true; }
+        }
+      }
+      if (!moved) return;
+    }
+  }
+
+  // What SM Check says about the plan: each group split when it could have sat at one table, or
+  // split across rows, and why tables differ by two people when they do.
+  function explainPour(ctx, plan, label) {
+    function and(nums) { return nums.length > 1 ? nums.slice(0, -1).join(', ') + ' and ' + nums[nums.length - 1] : String(nums[0]); }
+    function tablesOf(part) { return part.pieces.map(function (p) { return p.num; }).filter(function (n, i, all) { return all.indexOf(n) === i; }).sort(function (a, b) { return a - b; }); }
+    plan.problems.forEach(function (part) {
+      var name = label + ' "' + part.g.label + '"', nums = and(tablesOf(part));
+      if (part.how === 'split') ctx.notes.push(name + ' (' + part.g.size + ' people) is split over tables ' + nums + ': keeping it at one table would leave the tables more than ' + (plan.hi - plan.lo) + (plan.hi - plan.lo === 1 ? ' person' : ' people') + ' apart.');
+      else if (part.how === 'rows') ctx.notes.push(name + ' could not fit at neighboring tables in one row, so it is split across rows (tables ' + nums + ').');
+      else ctx.notes.push(name + ' is at tables ' + nums + ': there were not enough seats to keep every table within two people of the others.');
+    });
+    var kept = plan.tighter === plan ? [] : plan.tighter.problems.filter(function (p) { return !plan.problems.some(function (q) { return q.g === p.g; }); });
+    if (kept.length) {
+      var names = kept.map(function (p) { return label + ' "' + p.g.label + '"'; });
+      ctx.evenReason = 'Some tables have two more people than others so that ' + and(names) + (kept.length === 1 ? ' can sit at one table' : ' can each sit at one table') +
+        ' (or in one row); keeping every table within one person would split ' + (kept.length === 1 ? 'it.' : 'them.');
+    }
   }
 
   // ---------- Step 7: better seats ----------
@@ -730,7 +989,7 @@ var SMSeat = (function () {
     bad.adult.forEach(function (t) { needs.push({ section: 'Tables without an adult', name: t, email: '', problem: 'No faculty at this table. Move a faculty member here in SM Seating, or add one to Locked seats and Sort again.' }); });
 
     var totals = ctx.tables.map(function (tb) { return board.t[tb.num].used; }), most = Math.max.apply(null, totals), least = Math.min.apply(null, totals);
-    row('Tables evenly filled (within one person)', most - least > 1 ? 'Warning' : 'Pass', most - least > 1 ? 'Most: ' + most + ' people; least: ' + least + '. ' + (ctx.ev.sort === 'Together' ? 'The Together sort keeps groups whole first.' : 'Locks, seats or hand edits make it uneven.') : 'Every table has ' + least + (most > least ? ' or ' + most : '') + ' people.');
+    row('Tables evenly filled (within one person)', most - least > 1 ? 'Warning' : 'Pass', most - least > 1 ? 'Most: ' + most + ' people; least: ' + least + '. ' + (most - least === 2 && ctx.evenReason ? ctx.evenReason : ctx.ev.sort === 'Together' ? 'The Together sort keeps groups whole first.' : 'Locks, seats or hand edits make it uneven.') : 'Every table has ' + least + (most > least ? ' or ' + most : '') + ' people.');
 
     // The rules, in rank order.
     var rulesNotMet = 0, byTable = {};
