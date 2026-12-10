@@ -878,8 +878,9 @@ function writeMealsTab_(rows) {
 
 // Makes the meal's lists file, or updates it when fileId opens. Writes only the four shared
 // lists (By first name, By form, By table, Faculty) and refuses anything else, removes the empty
-// tab a new spreadsheet starts with, and makes each list ready to print: bold header and table
-// or form rows, frozen header, column widths and light banding. The file is the signed-in
+// tab a new spreadsheet starts with, and makes each list ready to print in Pomfret's look
+// (SMLists.LOOK): a frozen header row in crimson with white bold words, light paper banding, bold
+// table or form rows, bold table numbers, and column widths. The file is the signed-in
 // person's, in their Drive, shared with nobody: sharing is their own step in Google's Share box.
 // Returns { id, url, name, created, lost } (lost: fileId was given but couldn't be opened).
 function writeListsFile_(fileId, name, lists) {
@@ -894,10 +895,15 @@ function writeListsFile_(fileId, name, lists) {
     s.getRange(1, 1, s.getMaxRows(), s.getMaxColumns()).getBandings().forEach(function (b) { b.remove(); });
     s.clear();
     makeRoom_(s, grid.length, grid[0].length);
-    s.getRange(1, 1, grid.length, grid[0].length).setValues(grid);
-    s.getRange(1, 1, grid.length, grid[0].length).applyRowBanding();
+    var look = SMLists.LOOK, all = s.getRange(1, 1, grid.length, grid[0].length), header = s.getRange(1, 1, 1, grid[0].length);
+    all.setValues(grid);
+    all.applyRowBanding().setHeaderRowColor(look.header).setFirstRowColor(look.firstRow).setSecondRowColor(look.secondRow);
+    header.setBackground(look.header);
+    header.setFontColor(look.headerText);
     var bold = tab.bold.map(function (r) { return 'A' + r + ':' + SMOutput.columnLetter(grid[0].length) + r; });
     s.getRangeList(bold).setFontWeight('bold');
+    var tableCol = SMLists.tableColumn(tabName);
+    if (tableCol && grid.length > 1) s.getRange(2, tableCol, grid.length - 1, 1).setFontWeight('bold');
     s.setFrozenRows(1);
     tab.widths.forEach(function (w, i) { s.setColumnWidth(i + 1, w); });
   });

@@ -6,7 +6,8 @@
  * "Candlelight 2026 Seating", so the main spreadsheet (with student data and faculty answers)
  * never has to be shared. This file builds that file's tabs from the shared tabs' rows in
  * core/output.js: the same rows and columns, with the tab names people see and the look for
- * printing (bold header and section rows, frozen header, column widths). It also builds the By
+ * printing (the header in Pomfret crimson, bold section rows and table numbers, light paper
+ * banding, frozen header, column widths). It also builds the By
  * table list as blocks for the page's Print button. Main.gs's writeListsFile_ writes the file.
  */
 var SMLists = (function () {
@@ -23,10 +24,21 @@ var SMLists = (function () {
     'Faculty': [240, 70, 360]
   };
 
+  // The lists file's look, in the dashboard's colors (apps-script/dashboard/styles.css): a frozen
+  // header row in Pomfret crimson with white bold words, then light paper banding.
+  var LOOK = { header: '#aa182c', headerText: '#ffffff', firstRow: '#ffffff', secondRow: '#f3f2ee' };
+
   // The only columns each lists tab may have: the shared tabs' headers.
   function headers(tab) {
     var i = TAB_NAMES.indexOf(tab);
     return i < 0 ? null : SMOutput.SHARED_HEADERS[FROM[i][1]];
+  }
+
+  // The column with table numbers in a lists tab (1 is column A), or 0 when it has none. By table
+  // has none: its "Table 12" rows are bold already.
+  function tableColumn(tab) {
+    var h = headers(tab);
+    return h ? h.indexOf('Table') + 1 : 0;
   }
 
   // The four tabs for the lists file, from SMOutput.allTabs: { 'By first name': { rows, bold,
@@ -70,5 +82,5 @@ var SMLists = (function () {
     return blocks;
   }
 
-  return { TAB_NAMES: TAB_NAMES, FROM: FROM, WIDTHS: WIDTHS, headers: headers, tabs: tabs, problems: problems, printBlocks: printBlocks };
+  return { TAB_NAMES: TAB_NAMES, FROM: FROM, WIDTHS: WIDTHS, LOOK: LOOK, headers: headers, tableColumn: tableColumn, tabs: tabs, problems: problems, printBlocks: printBlocks };
 }());

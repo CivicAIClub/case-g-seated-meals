@@ -55,7 +55,13 @@ class Range {
   setHorizontalAlignment(a) { this.each(key => this.sheet.format.set(key + ':align', a)); return this; }
   setWrap(on) { this.each(key => this.sheet.format.set(key + ':wrap', on)); return this; }
   setNumberFormat(f) { this.each(key => this.sheet.format.set(key + ':number', f)); return this; }
-  applyRowBanding() { const b = { range: this, remove: () => { this.sheet.bandings = this.sheet.bandings.filter(x => x !== b); } }; this.sheet.bandings.push(b); return b; }
+  // A banding, like Sheets' Banding: its colors can be set (each setter returns the banding).
+  applyRowBanding() {
+    const b = { range: this, colors: {}, remove: () => { this.sheet.bandings = this.sheet.bandings.filter(x => x !== b); } };
+    for (const part of ['Header', 'First', 'Second', 'Footer']) b['set' + part + 'RowColor'] = color => { b.colors[part.toLowerCase()] = color; return b; };
+    this.sheet.bandings.push(b);
+    return b;
+  }
   getBandings() { return this.sheet.bandings.slice(); }
 }
 class RangeList {

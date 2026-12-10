@@ -3007,7 +3007,8 @@ var SMAttendance = (function () {
  * "Candlelight 2026 Seating", so the main spreadsheet (with student data and faculty answers)
  * never has to be shared. This file builds that file's tabs from the shared tabs' rows in
  * core/output.js: the same rows and columns, with the tab names people see and the look for
- * printing (bold header and section rows, frozen header, column widths). It also builds the By
+ * printing (the header in Pomfret crimson, bold section rows and table numbers, light paper
+ * banding, frozen header, column widths). It also builds the By
  * table list as blocks for the page's Print button. Main.gs's writeListsFile_ writes the file.
  */
 var SMLists = (function () {
@@ -3024,10 +3025,21 @@ var SMLists = (function () {
     'Faculty': [240, 70, 360]
   };
 
+  // The lists file's look, in the dashboard's colors (apps-script/dashboard/styles.css): a frozen
+  // header row in Pomfret crimson with white bold words, then light paper banding.
+  var LOOK = { header: '#aa182c', headerText: '#ffffff', firstRow: '#ffffff', secondRow: '#f3f2ee' };
+
   // The only columns each lists tab may have: the shared tabs' headers.
   function headers(tab) {
     var i = TAB_NAMES.indexOf(tab);
     return i < 0 ? null : SMOutput.SHARED_HEADERS[FROM[i][1]];
+  }
+
+  // The column with table numbers in a lists tab (1 is column A), or 0 when it has none. By table
+  // has none: its "Table 12" rows are bold already.
+  function tableColumn(tab) {
+    var h = headers(tab);
+    return h ? h.indexOf('Table') + 1 : 0;
   }
 
   // The four tabs for the lists file, from SMOutput.allTabs: { 'By first name': { rows, bold,
@@ -3071,7 +3083,7 @@ var SMLists = (function () {
     return blocks;
   }
 
-  return { TAB_NAMES: TAB_NAMES, FROM: FROM, WIDTHS: WIDTHS, headers: headers, tabs: tabs, problems: problems, printBlocks: printBlocks };
+  return { TAB_NAMES: TAB_NAMES, FROM: FROM, WIDTHS: WIDTHS, LOOK: LOOK, headers: headers, tableColumn: tableColumn, tabs: tabs, problems: problems, printBlocks: printBlocks };
 }());
 
 // Generated from core/meals.js by npm run bundle. Edit core/meals.js, then rebuild.
@@ -4421,8 +4433,9 @@ function writeMealsTab_(rows) {
 
 // Makes the meal's lists file, or updates it when fileId opens. Writes only the four shared
 // lists (By first name, By form, By table, Faculty) and refuses anything else, removes the empty
-// tab a new spreadsheet starts with, and makes each list ready to print: bold header and table
-// or form rows, frozen header, column widths and light banding. The file is the signed-in
+// tab a new spreadsheet starts with, and makes each list ready to print in Pomfret's look
+// (SMLists.LOOK): a frozen header row in crimson with white bold words, light paper banding, bold
+// table or form rows, bold table numbers, and column widths. The file is the signed-in
 // person's, in their Drive, shared with nobody: sharing is their own step in Google's Share box.
 // Returns { id, url, name, created, lost } (lost: fileId was given but couldn't be opened).
 function writeListsFile_(fileId, name, lists) {
@@ -4437,10 +4450,15 @@ function writeListsFile_(fileId, name, lists) {
     s.getRange(1, 1, s.getMaxRows(), s.getMaxColumns()).getBandings().forEach(function (b) { b.remove(); });
     s.clear();
     makeRoom_(s, grid.length, grid[0].length);
-    s.getRange(1, 1, grid.length, grid[0].length).setValues(grid);
-    s.getRange(1, 1, grid.length, grid[0].length).applyRowBanding();
+    var look = SMLists.LOOK, all = s.getRange(1, 1, grid.length, grid[0].length), header = s.getRange(1, 1, 1, grid[0].length);
+    all.setValues(grid);
+    all.applyRowBanding().setHeaderRowColor(look.header).setFirstRowColor(look.firstRow).setSecondRowColor(look.secondRow);
+    header.setBackground(look.header);
+    header.setFontColor(look.headerText);
     var bold = tab.bold.map(function (r) { return 'A' + r + ':' + SMOutput.columnLetter(grid[0].length) + r; });
     s.getRangeList(bold).setFontWeight('bold');
+    var tableCol = SMLists.tableColumn(tabName);
+    if (tableCol && grid.length > 1) s.getRange(2, tableCol, grid.length - 1, 1).setFontWeight('bold');
     s.setFrozenRows(1);
     tab.widths.forEach(function (w, i) { s.setColumnWidth(i + 1, w); });
   });
@@ -4513,8 +4531,8 @@ var SM_DASHBOARD_HTML = [
   "  --crimson: #aa182c;        /* text on --white --paper */",
   "  --crimson-dark: #881323;   /* hover and pressed */",
   "  --paper: #f3f2ee;          /* the page, the room map */",
-  "  --white: #ffffff;          /* the sheet. text on --crimson --crimson-dark --black */",
-  "  --ink: #373737;            /* body text. text on --white --paper */",
+  "  --white: #ffffff;          /* the sheet. text on --crimson --crimson-dark */",
+  "  --ink: #373737;            /* body text. text on --white --paper --rule-paper */",
   "  --black: #000000;          /* headings and big numbers. text on --white --paper */",
   "  --muted: #625e56;          /* quieter text. text on --white --paper */",
   "  --rule: #e5e5e5;           /* hairlines on white */",
@@ -5041,7 +5059,7 @@ var SM_DASHBOARD_HTML = [
   ".kit-swatch span { display: block; padding: var(--s2); color: var(--ink); }",
   ".kit-token { color: var(--black); letter-spacing: 0.06em; text-transform: none; }",
   ".kit-type > * + * { margin-top: var(--s3); }",
-  ".kit-serif { font-family: var(--serif); color: var(--black); line-height: 1.1; }",
+  ".kit-serif { font-family: var(--serif); font-size: var(--display-20); color: var(--black); line-height: 1.1; }",
   "",
   "/* ---------- More shared pieces ---------- */",
   "",

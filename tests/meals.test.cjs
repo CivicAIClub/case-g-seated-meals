@@ -63,6 +63,15 @@ test('the lists file has only the four lists, each with only its shared tab\'s c
     assert.ok(s.isBold(1), tab + ' header is bold');
     assert.equal(s.bandings.length, 1, tab + ' has light banding');
     assert.equal(s.getColumnWidth(1), SMLists.WIDTHS[tab][0]);
+    // Pomfret's look: a crimson header with white bold words, white and paper bands.
+    for (let col = 1; col <= shared[from].length; col++) {
+      assert.equal(s.format.get('1,' + col + ':background'), '#aa182c', tab + ' header is crimson');
+      assert.equal(s.format.get('1,' + col + ':color'), '#ffffff', tab + ' header words are white');
+      assert.ok(s.isBold(1, col), tab + ' header is bold');
+    }
+    assert.deepEqual(s.bandings[0].colors, { header: '#aa182c', first: '#ffffff', second: '#f3f2ee' }, tab + ' bands are white and paper');
+    const tableCol = shared[from].indexOf('Table') + 1;
+    if (tableCol) assert.ok(rows.slice(1).every((row, i) => s.isBold(i + 2, tableCol)), tab + ' table numbers are bold');
   }
   assert.ok(file.getSheetByName('By table').isBold(2), 'each table\'s row is bold');
   // Nothing private: no email anywhere in the file.
