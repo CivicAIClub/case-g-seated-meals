@@ -140,6 +140,21 @@ At the first meeting the club proposed a dashboard: pick the sort for each event
 - **(check)** Known limit, found in the first real try: in a browser signed in to more than one Google account, where the school account isn't the first, the dashboard opens with "a server error occurred while reading from storage. Error code PERMISSION_DENIED". Google serves a script's page under the browser's first account, which has no access to the spreadsheet. No script can fix this. The way around it is a browser window signed in to the school account only. The menu items and the tabs don't use a page, so they keep working, which is one more reason they stay. Check this on Mr. Gibbs's computer before he relies on the dashboard.
 - **(check)** The page's clicks have no automated test in the repo, because that needs a browser and the repo takes no dependencies. The script side is tested against the fake spreadsheet. The page was clicked through in a headless browser against the fake spreadsheet (every control, drag and drop included) and then in a real spreadsheet on practice data.
 
+### A household counts once for repeat tablemates (Dec 8)
+
+- **(check)** The first real run warned that a faculty couple sat together at Sundial 2026 and again now. They are a household, so the tool seats them together every time on purpose. Rule 3 ("Nobody sits with a tablemate from the last event") now counts a household as one person: only its first member carries their last table into the count. Someone else from their old table at the same table again is still caught.
+
+### First names in colleague requests (Dec 8)
+
+The real form had 73 answers by Dec 8. Of about 96 colleagues named, 30 were a single word, and only 7 of those were a respondent's last name: most people typed first names ("Avery, Jo"), the way colleagues talk to each other.
+
+- **(check)** A colleague typed as one word is tried as a last name first, then as a first name. A first name matches only a person's whole first name from Faculty list (or another name they go by there), never an initial, so "J" or the form's "Testwood, A" never matches by first name. Guests are never matched this way.
+- A first name two faculty share is not guessed: SM Needs you lists both, the same as a shared last name. A word that is one person's last name and another's first name goes to the last name.
+- Without Faculty list the tool only knows first initials, so a first name can't match anyone yet. The SM Needs you row for such a request says that a Faculty list with full names fixes it.
+- The colleagues question is required, so people also wrote sentences in it. A part that says "anyone" in other words ("Happy to be with anyone!", "I don't really have a preference", "happy to sit with most faculty") asks for nobody, the same as "No preference".
+- Names separated by periods ("Avery Testwood. Blake Samplefield.Casey Mockstone") are read one by one. A period after a title or an initial ("Dr. Testwood", "J. Testwood", "St. Laurent") does not split, and a leading title (Mr, Mrs, Ms, Mx, Dr) is dropped before matching.
+- **(check)** An answer that says the person won't be at the dinner ("will not be attending dinner.", "on paternity leave this week", "I will not be on campus" under Other) gets its own SM Needs you row: "If they are not coming to this dinner, add them to Not attending." The tool does not leave them out by itself, because the form is answered once for the year and "this week" may not mean this dinner. An empty seat is a smaller problem than a faculty member with none.
+
 ## Done checklist
 
 - [x] npm test passes locally, and every test file in the spec exists.

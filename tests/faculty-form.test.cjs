@@ -177,6 +177,21 @@ test('with three who share a last name, the two who both said spouse are paired;
   assert.match(needsFor(unclear, 'Smithson, J')[0], /^Said a faculty spouse is joining, but more than one other faculty member has the last name Smithson \(Smithson, P, Smithson, T\), so the form can't tell who\./);
 });
 
+test('a faculty couple who sat together last time is not a repeat-tablemate warning', () => {
+  const history = [['Sundial 2026', '2026-09-09', 'smithson.j@example.org', 'Smithson, J', 38], ['Sundial 2026', '2026-09-09', 'smithson.p@example.org', 'Smithson, P', 38]];
+  const faculty = [formAnswer('Smithson, J', { guests: SPOUSE, colleagues: '', newText: '' }), formAnswer('Smithson, P', { guests: SPOUSE, colleagues: '', newText: '' })];
+  for (const n of ['Alpha, A', 'Beta, B', 'Gamma, G', 'Delta, D']) faculty.push(formAnswer(n));
+  const result = SMSeat.sort(read(faculty, { seatingHistory: history }));
+  assert.ok(Object.values(facultyAt(result)).some(names => names.includes('Smithson, J') && names.includes('Smithson, P')), 'still seated together');
+  assert.equal(checkRow(result, 'Rule 3: Nobody sits with a tablemate from the last event').result, 'Pass');
+  // Someone else from their old table at the same table again is still caught.
+  history.push(['Sundial 2026', '2026-09-09', 'alpha.a@example.org', 'Alpha, A', 38]);
+  const model = read(faculty, { seatingHistory: history, locks: [['alpha.a@example.org', '', 1, ''], ['smithson.j@example.org', '', 1, '']] });
+  const row = checkRow(SMSeat.sort(model), 'Rule 3: Nobody sits with a tablemate from the last event');
+  assert.equal(row.result, 'Warning');
+  assert.match(row.details, /^Table 1: (Alpha, A, Smithson, J|Smithson, J, Alpha, A) \(together at table 38 at Sundial 2026\)\.?/);
+});
+
 // ---------- New faculty ----------
 
 test('the three new-faculty answers are read: new, glad to be paired, or neither', () => {
@@ -204,12 +219,64 @@ test('answers that mean nobody ask for nobody and need no one', () => {
   });
 });
 
+test('colleague answers that say "anyone" in a sentence ask for nobody', () => {
+  ['Happy to be with anyone!', 'happy to sit with most faculty', 'I don\u2019t really have a preference', 'No strong preference', 'Everyone is great', 'I don\'t mind'].forEach((typed, i) => {
+    const model = read([formAnswer('Alpha' + i + ', A', { colleagues: typed }), formAnswer('Anyone, B')]), a = model.adults[0];
+    assert.deepEqual([...a.colleagueIds], [], typed);
+    assert.deepEqual(needsFor(model, a.name), [], typed);
+  });
+});
+
+test('names split by periods are read one by one, but a title or an initial keeps its name', () => {
+  const by = byName(read([formAnswer('Theta, I', { colleagues: 'Jo Iota. Kay Kappa.Lu Lambda' }), formAnswer('Iota, J'), formAnswer('Kappa, K'), formAnswer('Lambda, L')]));
+  assert.deepEqual([...by['Theta, I'].colleagueIds], ['iota.j@example.org', 'kappa.k@example.org', 'lambda.l@example.org']);
+  const titled = read([formAnswer('Theta, I', { colleagues: 'Dr. Iota, K. Kappa' }), formAnswer('Iota, J'), formAnswer('Kappa, K')]);
+  assert.deepEqual([...byName(titled)['Theta, I'].colleagueIds], ['iota.j@example.org', 'kappa.k@example.org']);
+  assert.deepEqual(needsFor(titled, 'Theta, I'), []);
+});
+
+test('someone who writes that they won\'t be at the dinner is flagged for Not attending, not read as a name', () => {
+  const model = read([formAnswer('Alpha, A', { colleagues: 'will not be attending dinner.' }), formAnswer('Beta, B', { colleagues: 'I will be on paternity leave this week' }),
+    formAnswer('Gamma, G', { guests: 'Other', other: 'I will not be on campus', colleagues: '', newText: '' }), formAnswer('Delta, D', { guests: 'Other', other: 'One faculty spouse, one child', colleagues: '', newText: '' })]);
+  assert.deepEqual(needsFor(model, 'Alpha, A'), ['Wrote "will not be attending dinner." in the colleagues question. If they are not coming to this dinner, add them to Not attending.']);
+  assert.deepEqual(needsFor(model, 'Beta, B'), ['Wrote "I will be on paternity leave this week" in the colleagues question. If they are not coming to this dinner, add them to Not attending.']);
+  assert.deepEqual(needsFor(model, 'Gamma, G'), ['Chose "Other" for guests and wrote: "I will not be on campus". If they are not coming to this dinner, add them to Not attending.']);
+  assert.match(needsFor(model, 'Delta, D')[0], /No guest seat was held\./);
+  assert.ok(model.adults.every(a => a.attending), 'they stay seated until a person adds them to Not attending');
+});
+
 test('colleagues can be named by last name alone, by full name, or last name first', () => {
   const list = [['Ida Theta', 'ida.theta@example.org', ''], ['Jo Iota', 'jo.iota@example.org', ''], ['Kay Kappa', 'kay.kappa@example.org', ''], ['Lu Lambda', 'lu.lambda@example.org', '']];
   const model = read([formAnswer('Theta, I', { email: 'ida.theta@example.org', colleagues: 'Iota, Kay Kappa and Lambda L' }),
     formAnswer('Iota, J', { email: 'jo.iota@example.org' }), formAnswer('Kappa, K', { email: 'kay.kappa@example.org' }), formAnswer('Lambda, L', { email: 'lu.lambda@example.org' })], { list });
   assert.deepEqual([...byName(model)['Ida Theta'].colleagueIds], ['jo.iota@example.org', 'kay.kappa@example.org', 'lu.lambda@example.org']);
   assert.deepEqual(needsFor(model, 'Ida Theta'), []);
+});
+
+test('with a Faculty list, a colleague can be named by first name alone', () => {
+  const list = [['Ida Theta', 'ida.theta@example.org', ''], ['Jo Iota', 'jo.iota@example.org', ''], ['Kay Kappa', 'kay.kappa@example.org', '']];
+  const model = read([formAnswer('Theta, I', { email: 'ida.theta@example.org', colleagues: 'Jo, kay' }),
+    formAnswer('Iota, J', { email: 'jo.iota@example.org' }), formAnswer('Kappa, K', { email: 'kay.kappa@example.org' })], { list });
+  assert.deepEqual([...byName(model)['Ida Theta'].colleagueIds], ['jo.iota@example.org', 'kay.kappa@example.org']);
+  assert.deepEqual(needsFor(model, 'Ida Theta'), []);
+});
+
+test('a first name two faculty share is not guessed, and a last name wins over a first name', () => {
+  const list = [['Ida Theta', 'ida.theta@example.org', ''], ['Jo Iota', 'jo.iota@example.org', ''], ['Jo Kappa', 'jo.kappa@example.org', ''], ['Lu Jo', 'lu.jo@example.org', ''], ['Avery Lambda', 'avery.lambda@example.org', '']];
+  const answers = [formAnswer('Theta, I', { email: 'ida.theta@example.org', colleagues: 'Avery' }), formAnswer('Iota, J', { email: 'jo.iota@example.org' }),
+    formAnswer('Kappa, J', { email: 'jo.kappa@example.org' }), formAnswer('Jo, L', { email: 'lu.jo@example.org' }), formAnswer('Lambda, A', { email: 'avery.lambda@example.org', colleagues: 'Jo' })];
+  const by = byName(read(answers, { list }));
+  assert.deepEqual([...by['Ida Theta'].colleagueIds], ['avery.lambda@example.org']);
+  assert.deepEqual([...by['Avery Lambda'].colleagueIds], ['lu.jo@example.org'], '"Jo" is Lu Jo\'s last name, so that step wins');
+  const two = read([formAnswer('Theta, I', { email: 'ida.theta@example.org', colleagues: 'Jo' }), formAnswer('Iota, J', { email: 'jo.iota@example.org' }), formAnswer('Kappa, J', { email: 'jo.kappa@example.org' })],
+    { list: list.slice(0, 3) });
+  assert.deepEqual(needsFor(two, 'Ida Theta'), ['Colleague "Jo" matches more than one faculty member: Jo Iota, Jo Kappa.']);
+});
+
+test('without a Faculty list, a first name alone matches nobody, and SM Needs you says what would fix it', () => {
+  const model = read([formAnswer('Theta, I', { colleagues: 'Jo' }), formAnswer('Iota, J')]);
+  assert.deepEqual([...byName(model)['Theta, I'].colleagueIds], [], 'an initial is not a first name');
+  assert.match(needsFor(model, 'Theta, I')[0], /^Colleague "Jo" doesn't match anyone on the faculty\..* A colleague named by first name only is matched once Faculty list has full names\.$/);
 });
 
 test('a last name two faculty share is not guessed: SM Needs you lists both', () => {
