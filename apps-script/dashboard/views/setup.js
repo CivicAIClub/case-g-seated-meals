@@ -20,9 +20,10 @@
       tables: draft.tables, action: 'toggleTable', pressed: true, label: 'Tables in the dining hall. Press a table to set or clear it.',
       look: function (t) { return { cls: t.inUse ? 'is-on' : 'is-off', pressed: t.inUse, label: 'Table ' + t.num + (t.inUse ? ', set' : ', not set') }; }
     });
-    var line = SM.stats([[set.length, set.length === 1 ? 'table' : 'tables'], [seats, 'seats'], coming === null ? null : [coming, 'coming']]);
+    var legend = '<div class="room-legend"><span><i></i>Set</span><span><i class="is-off"></i>Not set</span><span class="how">Click a table to set or clear it, or drag across several.</span></div>';
+    var line = SM.figures([[set.length, set.length === 1 ? 'table' : 'tables'], [seats, 'seats'], coming === null ? null : [coming, 'coming']], { small: true });
     var warn = short ? ui.notice({ tone: 'warn', lines: ['There are ' + (coming - seats) + ' more people coming than seats. Set more tables, or add seats at each table.'] }) : '';
-    return ui.card({ title: 'Tables', hint: 'Click a table to set or clear it, or drag across several.', body: map + '<div style="margin-top:var(--s4)">' + line + '</div>' + (warn ? '<div style="margin-top:var(--s3)">' + warn + '</div>' : '') });
+    return ui.card({ title: 'Tables', body: map + legend + '<div class="tables-count">' + line + '</div>' + (warn ? '<div style="margin-top:var(--s4)">' + warn + '</div>' : '') });
   }
 
   function buildCard(state, draft) {
@@ -58,7 +59,7 @@
     function row(key, title) {
       var list = draft.event[key], eligible = 0;
       forms.forEach(function (f) { if (!list || list.indexOf(f) >= 0) eligible += byForm[f] || 0; });
-      return '<div style="margin-bottom:var(--s4)"><div class="card-head" style="margin-bottom:var(--s2)"><h3>' + esc(title) + '</h3>' +
+      return '<div class="waits-row"><div class="row-head"><h3>' + esc(title) + '</h3>' +
         (state.people ? '<span class="muted small tabular">' + esc(SM.plural(eligible, 'student')) + ' can</span>' : '') + '</div><div class="chips">' +
         forms.map(function (f) { return ui.chip({ label: f, form: f, value: f, on: !list || list.indexOf(f) >= 0, change: key }); }).join('') + '</div></div>';
     }
@@ -83,7 +84,7 @@
         '<input type="checkbox" role="switch" class="switch" id="rule-on-' + esc(r.id) + '" data-change="ruleOn" data-rule="' + i + '"' + (r.on ? ' checked' : '') + ' aria-label="Use this rule: ' + esc(r.text) + '"></li>';
     }).join('');
     return ui.card({
-      title: 'Rules, most important first', hint: 'Drag a rule, or use the arrow keys on its handle, to change its place.',
+      title: 'Rules, most important first',
       aside: ui.button('Back to the usual order', { kind: 'plain', size: 'small', action: 'rulesDefault' }),
       body: '<ol class="ranked" id="rules">' + items + '</ol>'
     });
@@ -106,7 +107,7 @@
       ui.field({ id: 'meal-date', label: 'Date', type: 'date', value: e.date, change: 'mealDate' }) +
       ui.field({ id: 'season', label: 'Season', value: p ? p.season : '', readonly: true }) +
       ui.field({ id: 'shuffle-number', label: 'Shuffle number', value: state.event.seed, readonly: true }) +
-      '</div><p class="muted small" style="margin-top:var(--s4)">Season, form names and column names are set in the Event tab. ' + ui.tabLink('Event', 'Open the Event tab', { size: 'small' }) + '</p></details>';
+      '</div><p class="muted small row-gap" style="margin-top:var(--s4)">Season, form names and column names are set in the Event tab. ' + ui.tabLink('Event', 'Open the Event tab', { size: 'small' }) + '</p></details>';
   }
 
   SM.view('setup', {
@@ -114,8 +115,8 @@
     done: function (state) { return !!state.people && state.tables.some(function (t) { return t.inUse; }); },
     render: function (state, draft) {
       var p = state.people;
-      var head = '<div class="view-head"><div><h1 id="view-title">Set up</h1><p>How this meal\'s tables are built, and the rules that matter most.</p></div>' +
-        (p ? SM.stats([[p.students, 'students'], [p.faculty, 'faculty'], p.guests ? [p.guests, p.guests === 1 ? 'guest' : 'guests'] : null]) : '') + '</div>';
+      var head = '<div class="view-head"><h1 id="view-title">Set up</h1>' +
+        (p ? SM.figures([[p.students, 'students'], [p.faculty, 'faculty'], p.guests ? [p.guests, p.guests === 1 ? 'guest' : 'guests'] : null]) : '') + '</div>';
       var problems = !p && state.problems.length ? ui.notice({ tone: 'bad', lines: state.problems }) : '';
       return head + problems + '<div class="grid-2"><div class="stack">' + buildCard(state, draft) + tablesCard(state, draft) + eachTableCard(draft) + whoWaitsCard(state, draft) + '</div>' +
         '<div class="stack">' + rulesCard(state, draft) + facultyCard(draft) + moreCard(state, draft) + '</div></div>' +

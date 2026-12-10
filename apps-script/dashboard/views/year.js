@@ -32,8 +32,8 @@
         '<div class="meta">' + esc(meta) + '</div></div><div class="aside row-gap">' + (m.current ? ui.badge('This meal', 'quiet') : '') + status(m) +
         (m.listsUrl ? ui.linkButton('Lists', m.listsUrl, { kind: 'plain', size: 'small' }) : '') + '</div></li>';
     }).join('');
-    return ui.card({ title: 'Meals', hint: 'Newest first. Earlier meals are kept as they were; open one to see its settings.', body: '<ul class="list">' + rows + '</ul>',
-      aside: ui.button('New meal', { action: 'go', attrs: { 'data-view': 'newMeal' } }) });
+    return ui.card({ title: 'Meals', body: '<ul class="list">' + rows + '</ul>',
+      aside: ui.button('New meal', { size: 'small', action: 'go', attrs: { 'data-view': 'newMeal' } }) });
   }
 
   function waitersCard() {
@@ -44,8 +44,9 @@
       return '<tr><th scope="row">' + ui.formChip(f.form) + '</th><td>' + f.students + '</td><td>' + f.never + '</td><td>' + f.once + '</td><td>' + f.more + '</td></tr>';
     }).join('');
     return ui.card({
-      title: 'Waiters this year', hint: 'Waiters and assistants since ' + SM.niceDate(w.since, true) + ', from ' + SM.plural(w.meals, 'meal') + ' in the year. Sort gives a turn to those who have waited least.',
-      body: '<table class="data-table">' + head + '<tbody>' + rows + '</tbody></table>'
+      title: 'Waiters this year',
+      body: '<table class="data-table">' + head + '<tbody>' + rows + '</tbody></table>' +
+        '<p class="muted small" style="margin-top:var(--s3)">Waiters and assistants since ' + esc(SM.niceDate(w.since, true)) + ', from ' + esc(SM.plural(w.meals, 'meal')) + '. Sort gives a turn to those who have waited least.</p>'
     });
   }
 
@@ -81,7 +82,7 @@
   SM.view('year', {
     label: 'The year',
     render: function () {
-      var head = '<div class="view-head"><div><h1 id="view-title">The year</h1><p>Every seated meal this school year.</p></div></div>';
+      var head = '<div class="view-head"><h1 id="view-title">The year</h1></div>';
       if (!data) return head + '<div class="stack" aria-busy="true">' + ui.skeleton('card') + ui.skeleton('card') + '</div>';
       return head + '<div class="grid-2"><div class="stack">' + mealsCard() + '</div><div class="stack">' + waitersCard() + sourcesCard() + '</div></div>';
     },

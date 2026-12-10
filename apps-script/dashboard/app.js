@@ -9,7 +9,7 @@
  *       return SM.ui.card({ title: 'Who\'s coming', body: ... });
  *     },
  *     after: function (root) { },   optional: runs after the HTML is on the page
- *     done: function (state) { }    optional: true puts a check on the step tab
+ *     done: function (state) { }    optional: true shows the step's number in ink (finished)
  *   });
  *   SM.on('removePerson', function (el) { ... });   what a button with data-action="removePerson" does
  *   SM.onChange('rename', function (el) { ... });   what a field with data-change="rename" does
@@ -85,28 +85,30 @@ var SM = (function () {
     return i < 0 ? 0 : (i % 4) + 1;
   }
 
+  // The big numbers: a band of serif numerals with small labels under them. parts are
+  // [number, label] pairs; a part that is null is left out. o: { small: true } for a smaller band.
+  function figures(parts, o) {
+    return '<ul class="figures' + (o && o.small ? ' is-small' : '') + '">' + parts.filter(Boolean).map(function (p) {
+      return '<li class="figure"><span class="figure-num">' + esc(p[0]) + '</span><span class="figure-label">' + esc(p[1]) + '</span></li>';
+    }).join('') + '</ul>';
+  }
+
   SM.esc = esc;
   SM.copy = copy;
   SM.plural = plural;
   SM.stats = stats;
+  SM.figures = figures;
   SM.niceDate = niceDate;
   SM.when = when;
   SM.suggest = suggest;
   SM.formTone = formTone;
 
-  // Small inline drawings. No icon library: each is a few lines of SVG.
+  // Small inline drawings, only for controls that do something: the menu arrow (and the arrow on
+  // a row or a "Show all" that opens), close, and the drag handle. No icon library, no decoration.
   var ICONS = {
-    mark: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="3" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="21" r="1.6" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="21" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="5.6" cy="5.6" r="1.6" fill="currentColor" stroke="none"/><circle cx="18.4" cy="18.4" r="1.6" fill="currentColor" stroke="none"/><circle cx="18.4" cy="5.6" r="1.6" fill="currentColor" stroke="none"/><circle cx="5.6" cy="18.4" r="1.6" fill="currentColor" stroke="none"/></svg>',
-    check: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>',
-    chevron: '<svg class="chev" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>',
-    close: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
-    grip: '<svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="3" r="1.3"/><circle cx="8.5" cy="3" r="1.3"/><circle cx="3.5" cy="8" r="1.3"/><circle cx="8.5" cy="8" r="1.3"/><circle cx="3.5" cy="13" r="1.3"/><circle cx="8.5" cy="13" r="1.3"/></svg>',
-    table: '<svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="32" cy="32" r="14"/><circle cx="32" cy="9" r="4"/><circle cx="32" cy="55" r="4"/><circle cx="9" cy="32" r="4"/><circle cx="55" cy="32" r="4"/><circle cx="16" cy="16" r="4"/><circle cx="48" cy="48" r="4"/><circle cx="48" cy="16" r="4"/><circle cx="16" cy="48" r="4"/></svg>',
-    lock: '<svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="16" y="28" width="32" height="24" rx="4"/><path d="M22 28v-6a10 10 0 0 1 20 0v6"/><circle cx="32" cy="40" r="2.5"/></svg>',
-    people: '<svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="24" cy="24" r="7"/><circle cx="42" cy="26" r="6"/><path d="M11 48c1-8 6-13 13-13s12 5 13 13M33 46c1-6 5-10 9-10s8 4 9 10"/></svg>',
-    sheet: '<svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="16" y="10" width="32" height="44" rx="3"/><path d="M16 22h32M16 32h32M16 42h32M28 10v44"/></svg>',
-    calendar: '<svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="12" y="16" width="40" height="36" rx="4"/><path d="M12 26h40M22 10v10M42 10v10"/><circle cx="24" cy="36" r="2" fill="currentColor" stroke="none"/><circle cx="32" cy="36" r="2" fill="currentColor" stroke="none"/><circle cx="40" cy="36" r="2" fill="currentColor" stroke="none"/><circle cx="24" cy="44" r="2" fill="currentColor" stroke="none"/></svg>',
-    accounts: '<svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="15" cy="15" r="5"/><path d="M6 31c1-6 5-9 9-9s8 3 9 9"/><circle cx="28" cy="13" r="4"/><path d="M26 21c4 0 7 3 8 8"/></svg>'
+    chevron: '<svg class="chev" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>',
+    close: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+    grip: '<svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true"><rect x="2.5" y="2" width="2" height="2"/><rect x="7.5" y="2" width="2" height="2"/><rect x="2.5" y="7" width="2" height="2"/><rect x="7.5" y="7" width="2" height="2"/><rect x="2.5" y="12" width="2" height="2"/><rect x="7.5" y="12" width="2" height="2"/></svg>'
   };
   SM.icons = ICONS;
 
@@ -121,6 +123,12 @@ var SM = (function () {
     return out;
   }
   SM.attrs = attrs;
+
+  // The school's name in the serif with a short crimson bar under it, and the tool's name beside
+  // it in the small labels. Text only: no crest, no griffin, no logo artwork.
+  SM.ui.wordmark = function () {
+    return '<div class="brand"><span class="wordmark">Pomfret</span><span class="brand-name">Seated Meals</span></div>';
+  };
 
   // A button. kind: 'primary' (one per screen), 'secondary' (the default) or 'plain' (text only).
   // o: { action, kind, size: 'small' or 'large', disabled, busy (shows a spinner), label for
@@ -137,8 +145,9 @@ var SM = (function () {
     var cls = 'btn' + (o.kind === 'primary' ? ' btn-primary' : o.kind === 'plain' ? ' btn-plain' : '') + (o.size ? ' btn-' + o.size : '');
     return '<a' + attrs({ class: cls, href: href, target: '_blank', rel: 'noopener' }) + '>' + esc(text) + '</a>';
   };
-  // A card: a white box with an optional title, a hint under it, something on the right of the
-  // title (aside, as HTML), and a body (HTML).
+  // A card: one section of the screen's sheet. Its title is a small uppercase label with a rule
+  // under it, with something on the right of the title (aside, as HTML) and a body (HTML). A hint
+  // under the title is only for something the person needs to know right then.
   SM.ui.card = function (o) {
     var head = o.title ? '<div class="card-head"><div><h2>' + esc(o.title) + '</h2>' + (o.hint ? '<p class="card-sub">' + esc(o.hint) + '</p>' : '') + '</div>' + (o.aside || '') + '</div>' : '';
     return '<section' + attrs({ class: 'card' + (o.cls ? ' ' + o.cls : ''), id: o.id, 'aria-label': o.title }) + '>' + head + (o.body || '') + '</section>';
@@ -157,17 +166,20 @@ var SM = (function () {
       '<input' + attrs({ type: 'number', inputmode: 'numeric', id: o.id, value: v, min: o.min, max: o.max, step: 1, 'data-change': o.change, 'data-min': o.min, 'data-max': o.max }) + '>' +
       '<button' + attrs({ type: 'button', 'data-action': 'stepper', 'data-for': o.id, 'data-by': 1, 'aria-label': 'More: ' + o.label, tabindex: -1 }) + '>+</button></div></div>';
   };
-  // An on/off chip. o: { label, on, change, value, form (shows that form's dot), attrs }.
+  // An on/off chip. o: { label, on, change, value, form (shows that form's square), attrs }. The
+  // square is filled when the chip is on.
   SM.ui.chip = function (o) {
     var tone = o.form !== undefined ? formTone(o.form) : 0;
     return '<label class="chip' + (o.on ? ' is-on' : '') + '"><input' + attrs(Object.assign({ type: 'checkbox', 'data-change': o.change, value: o.value, checked: !!o.on }, o.attrs || {})) + '>' +
-      (tone ? '<span class="dot tone-' + tone + '"></span>' : '') + esc(o.label) + '<span class="tick">' + ICONS.check + '</span></label>';
+      (tone ? '<span class="dot tone-' + tone + '" aria-hidden="true"></span>' : '') + esc(o.label) + '</label>';
   };
-  // A form's name with its dot, for lists of people.
+  // A form's name with its square, for lists of people. No form ('Faculty', 'Guests') gets a
+  // plain gray square: SM.ui.kindChip.
   SM.ui.formChip = function (form) {
     var tone = formTone(form);
-    return '<span class="form-chip' + (tone ? ' tone-' + tone : '') + '"><span class="dot"></span>' + esc(form || 'No form') + '</span>';
+    return '<span class="form-chip' + (tone ? ' tone-' + tone : '') + '"><span class="dot" aria-hidden="true"></span>' + esc(form || 'No form') + '</span>';
   };
+  SM.ui.kindChip = function (text) { return '<span class="form-chip"><span class="dot" aria-hidden="true"></span>' + esc(text) + '</span>'; };
   SM.ui.formDot = function (form) { var tone = formTone(form); return '<span class="dot' + (tone ? ' tone-' + tone : '') + '" aria-hidden="true"></span>'; };
   // A large radio choice. o: { name, value, title, hint, on, change, extra (HTML inside the card) }.
   SM.ui.choice = function (o) {
@@ -179,24 +191,36 @@ var SM = (function () {
     return '<li class="list-row">' + (o.lead || '') + '<div class="main"><div class="title">' + esc(o.title) + '</div>' + (o.meta ? '<div class="meta">' + esc(o.meta) + '</div>' : '') + '</div>' +
       (o.aside ? '<div class="aside">' + o.aside + '</div>' : '') + (o.actions || '') + '</li>';
   };
-  // A dot for a check result: 'ok', 'warn' or 'bad'.
+  // A small square for a check result: 'ok' (green), 'warn' (ochre) or 'bad' (crimson). It never
+  // stands alone: there are always words beside it.
   SM.ui.dot = function (tone) { return '<span class="dot is-' + esc(tone) + '" aria-hidden="true"></span>'; };
+  // Words with a small square before them, for a result or a status: 'ok', 'warn', 'bad', 'info'
+  // (a small uppercase label, no square) or 'quiet' (gray words, no square). No pills.
   SM.ui.badge = function (text, tone) { return '<span class="badge is-' + esc(tone || 'quiet') + '">' + esc(text) + '</span>'; };
+  // The result of the checks in words: "18 of 18 checks pass", or "1 check fails" and "2 need a
+  // look". counts is a Sort's { pass, warning, fail }.
+  SM.ui.checkResults = function (counts) {
+    var c = counts, out = [];
+    if (c.fail) out.push(SM.ui.badge(plural(c.fail, 'check') + (c.fail === 1 ? ' fails' : ' fail'), 'bad'));
+    if (c.warning) out.push(SM.ui.badge((c.fail ? c.warning : plural(c.warning, 'check')) + (c.warning === 1 ? ' needs' : ' need') + ' a look', 'warn'));
+    if (!out.length) out.push(SM.ui.badge(c.pass + ' of ' + c.pass + ' checks pass', 'ok'));
+    return out.join('');
+  };
   // A message at the top of a screen or card. o: { tone, lines: [...], actions }. tone is 'bad' or
   // 'warn' for something to fix, 'ok' for a check that passes, and 'info' (the default) for a
-  // plain note, which takes the accent color: red, amber and green are only for check results.
+  // plain note, with an ink square: green, ochre and crimson are only for check results.
   SM.ui.notice = function (o) {
     var lines = o.lines || [], tone = o.tone || 'info';
     var body = lines.length === 1 ? '<p>' + esc(lines[0]) + '</p>' : '<p>' + esc(o.title || 'A few things to fix:') + '</p><ul>' + lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>';
     return '<div class="notice is-' + esc(tone) + '" role="' + (tone === 'bad' ? 'alert' : 'status') + '">' + SM.ui.dot(tone) +
       '<div class="body">' + body + '</div>' + (o.actions || '') + '</div>';
   };
-  // An empty state: a drawing, a title, a line or two, and at most one main button.
+  // An empty state: a title in the serif, a line or two, and at most one main button.
   SM.ui.empty = function (o) {
-    return '<div class="empty">' + (o.art ? '<div class="art">' + (ICONS[o.art] || '') + '</div>' : '') + '<h2>' + esc(o.title) + '</h2>' +
+    return '<div class="empty"><h2>' + esc(o.title) + '</h2>' +
       (o.body ? '<p>' + esc(o.body) + '</p>' : '') + (o.actions ? '<div class="actions">' + o.actions + '</div>' : '') + '</div>';
   };
-  // Gray blocks in the shape of what is loading. kind: 'lines', 'card' or 'page'.
+  // Light blocks in the shape of what is loading. kind: 'lines', 'card' or 'page'.
   SM.ui.skeleton = function (kind) {
     function lines(n) { var s = ''; for (var i = 0; i < n; i++) s += '<div class="skeleton sk-line" style="width:' + (90 - (i * 13) % 40) + '%"></div>'; return s; }
     if (kind === 'lines') return lines(3);
@@ -519,7 +543,7 @@ var SM = (function () {
 
   function mealLabel() {
     var e = (SM.draft || SM.state).event;
-    return '<span>' + esc(e.name || 'This meal') + '</span>' + (e.date ? '<span class="date">· ' + esc(niceDate(e.date)) + '</span>' : '');
+    return '<span class="meal">' + esc(e.name || 'This meal') + '</span>' + (e.date ? '<span class="date">' + esc(niceDate(e.date)) + '</span>' : '');
   }
   // The meal switcher's menu: other meals (when the state has them), New meal, The year.
   function switcherMenu() {
@@ -540,34 +564,34 @@ var SM = (function () {
   function renderTop() {
     var u = SM.state.user || {};
     return '<header class="topbar">' +
-      '<div class="brand"><span style="color:var(--accent)">' + ICONS.mark + '</span>Seated Meals</div><span class="divider" aria-hidden="true"></span>' +
+      SM.ui.wordmark() + '<span class="divider" aria-hidden="true"></span>' +
       '<div class="switcher"><button type="button" class="switcher-button" id="meal-switcher" aria-haspopup="menu" aria-expanded="false" aria-controls="meal-menu" data-action="toggleMenu">' +
       mealLabel() + ICONS.chevron + '</button>' + switcherMenu() + '</div>' +
       '<span class="save-status" id="save-status" role="status" aria-live="polite"></span>' +
       '<span class="spacer"></span>' +
-      (u.email ? '<span class="avatar" title="Signed in as ' + esc(u.email) + '" aria-label="Signed in as ' + esc(u.email) + '">' + esc(u.initials || '?') + '</span>' : '') +
+      (u.email ? '<span class="who"><span class="sr-only">Signed in as </span>' + esc(u.email) + '</span>' : '') +
       '</header>';
   }
   function renderSteps() {
     var list = steps();
     if (!list.some(function (v) { return v.name === SM.current; })) return '<nav class="steps" aria-label="Steps"><button type="button" class="step" data-action="go" data-view="' + esc(list.length ? list[0].name : 'setup') + '">← Back to ' + esc((SM.state.event || {}).name || 'the meal') + '</button></nav>';
+    // "1 Set up · 2 People · 3 Seating · 4 Share": the number in the serif, in ink once the step
+    // is finished. The current step has a crimson rule under it.
     return '<nav class="steps" role="tablist" aria-label="Steps">' + list.map(function (v, i) {
       var on = v.name === SM.current, done = v.done ? !!v.done(SM.state) : false;
-      return '<button' + attrs({ type: 'button', class: 'step', role: 'tab', 'aria-selected': on ? 'true' : 'false', 'data-action': 'go', 'data-view': v.name, id: 'step-' + v.name, tabindex: on ? 0 : -1 }) + '>' +
-        (done ? '<span class="check" aria-label="done">' + ICONS.check + '</span>' : '<span class="step-num">' + (i + 1) + '</span>') + esc(v.label) + '</button>';
+      return (i ? '<span class="step-sep" aria-hidden="true">·</span>' : '') +
+        '<button' + attrs({ type: 'button', class: 'step' + (done ? ' is-done' : ''), role: 'tab', 'aria-selected': on ? 'true' : 'false', 'data-action': 'go', 'data-view': v.name, id: 'step-' + v.name, tabindex: on ? 0 : -1 }) + '>' +
+        '<span class="step-num">' + (i + 1) + '</span>' + esc(v.label) + (done ? '<span class="sr-only"> (done)</span>' : '') + '</button>';
     }).join('') + '</nav>';
   }
   // The phone layout: the meal's summary and the lists link, read-only.
   function renderPhone() {
     var s = SM.state, p = s.people, last = s.last, meal = s.meal || {};
-    var body = '<div class="card"><h1 style="font-size:var(--text-20)">' + esc(s.event.name) + '</h1><p class="muted">' + esc(niceDate(s.event.date, true)) + '</p></div>';
-    if (p) body += '<div class="card">' + stats([[p.students, 'students'], [p.faculty, 'faculty'], p.guests ? [p.guests, p.guests === 1 ? 'guest' : 'guests'] : null, [p.tablesSet, 'tables']]) + '</div>';
-    if (last) {
-      var need = last.counts.warning + last.counts.fail, total = last.counts.pass + need;
-      body += '<div class="card"><p>' + SM.ui.dot(need ? (last.counts.fail ? 'bad' : 'warn') : 'ok') + ' ' + (need ? esc(plural(need, 'check')) + (need === 1 ? ' needs' : ' need') + ' a look' : esc(total + ' of ' + total) + ' checks pass') + '</p></div>';
-    }
-    if (meal.listsUrl) body += '<div class="card">' + SM.ui.linkButton('Open the lists', meal.listsUrl, { kind: 'primary' }) + '</div>';
-    body += '<p class="muted small" style="margin-top:var(--s4)">To change this meal, open the link on a laptop.</p>';
+    var body = '<h1>' + esc(s.event.name) + '</h1><p class="phone-date label">' + esc(niceDate(s.event.date, true)) + '</p>';
+    if (p) body += '<div class="phone-part">' + figures([[p.students, 'students'], [p.faculty, 'faculty'], p.guests ? [p.guests, p.guests === 1 ? 'guest' : 'guests'] : null, [p.tablesSet, 'tables']], { small: true }) + '</div>';
+    if (last) body += '<div class="phone-part">' + SM.ui.checkResults(last.counts) + '</div>';
+    if (meal.listsUrl) body += '<div class="phone-part">' + SM.ui.linkButton('Open the lists', meal.listsUrl, { kind: 'primary' }) + '</div>';
+    body += '<p class="phone-part muted small">To change this meal, open the link on a laptop.</p>';
     return '<div class="phone">' + body + '</div>';
   }
 
@@ -595,12 +619,12 @@ var SM = (function () {
 
   function centerPage(html) { $('app').innerHTML = '<div class="center-page"><div class="card center-card">' + html + '</div></div>'; }
   SM.fatal = function (kind, detail, email) {
-    var mark = '<div class="mark">' + ICONS.mark + '</div>';
+    var mark = '<div class="mark">' + SM.ui.wordmark() + '</div>';
     if (kind === 'access') {
       centerPage(mark + '<h1>Ask for access to Seated Meals</h1><p>' + esc(detail) + '</p>' +
         (email ? '<p class="muted small">You\'re signed in as ' + esc(email) + '. If that\'s the wrong account, open this link in a Chrome window or profile signed in to your Pomfret account only, or in an Incognito window.</p>' : ''));
     } else if (kind === 'accounts') {
-      centerPage('<div class="mark">' + ICONS.accounts + '</div><h1>Open this link with your Pomfret account only</h1>' +
+      centerPage(mark + '<h1>Open this link with your Pomfret account only</h1>' +
         '<p>Google opened the page with a different account than the one that can use Seated Meals. This happens when a browser is signed in to more than one Google account.</p>' +
         '<ol><li>Open a Chrome window or profile signed in to your Pomfret account only, or an Incognito window.</li><li>Paste this page\'s link there and sign in with your Pomfret account.</li></ol>' +
         '<p class="muted small">Google said: ' + esc(detail) + '</p><div class="actions">' + SM.ui.button('Try again', { kind: 'primary', action: 'reload' }) + '</div>');
@@ -615,12 +639,12 @@ var SM = (function () {
   };
   // Inside the spreadsheet, when the dashboard has its own link: offer to open it there.
   function openCard(url) {
-    centerPage('<div class="mark">' + ICONS.mark + '</div><h1>The dashboard has its own link</h1>' +
+    centerPage('<div class="mark">' + SM.ui.wordmark() + '</div><h1>The dashboard has its own link</h1>' +
       '<p>It works best in its own browser tab. Bookmark it there, so next time you can go straight to it.</p>' +
       '<div class="actions">' + SM.ui.linkButton('Open in a new tab', url, { kind: 'primary' }) + SM.ui.button('Use it here instead', { action: 'useHere' }) + '</div>');
   }
   function linkCard(url) {
-    centerPage('<h1>The dashboard link</h1><p>Bookmark it, or send it to anyone who helps with seated meals. It only works for people who can edit this spreadsheet.</p>' +
+    centerPage('<div class="mark">' + SM.ui.wordmark() + '</div><h1>The dashboard link</h1><p>Bookmark it, or send it to anyone who helps with seated meals. It only works for people who can edit this spreadsheet.</p>' +
       '<div class="copy-row"><input class="input" id="link-text" readonly aria-label="The dashboard link" value="' + esc(url) + '">' + SM.ui.button('Copy', { action: 'copyLink' }) + '</div>' +
       '<div class="actions">' + SM.ui.linkButton('Open it', url, { kind: 'primary' }) + '</div>');
   }
@@ -633,10 +657,10 @@ var SM = (function () {
   }
   // The page's shape in gray while the first answer comes.
   function loading() {
-    $('frame').innerHTML = '<header class="topbar"><div class="brand"><span style="color:var(--accent)">' + ICONS.mark + '</span>Seated Meals</div><span class="divider"></span>' +
+    $('frame').innerHTML = '<header class="topbar">' + SM.ui.wordmark() + '<span class="divider"></span>' +
       '<div class="skeleton" style="width:180px;height:16px"></div></header><nav class="steps" aria-hidden="true">' +
-      ['Set up', 'People', 'Seating', 'Share'].map(function (s) { return '<span class="step"><span class="skeleton" style="width:64px;height:14px"></span></span>'; }).join('') + '</nav>' +
-      '<main class="view" aria-busy="true"><div class="skeleton" style="width:220px;height:28px;margin-bottom:24px"></div>' + SM.ui.skeleton('page') + '</main>';
+      ['Set up', 'People', 'Seating', 'Share'].map(function () { return '<span class="step"><span class="skeleton" style="width:72px;height:12px"></span></span>'; }).join('') + '</nav>' +
+      '<main class="view" aria-busy="true"><div class="view-head"><div class="skeleton" style="width:240px;height:40px"></div></div>' + SM.ui.skeleton('page') + '</main>';
   }
   function start() {
     shell();

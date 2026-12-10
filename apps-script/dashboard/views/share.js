@@ -16,8 +16,8 @@
     var meal = state.meal, busy = SM.busy === 'makeLists';
     if (!meal.listsMade) {
       return ui.card({
-        title: 'The lists', hint: 'By first name, By form, By table and Faculty, in a Google Sheet of their own.',
-        body: '<p>The file has names, forms, tables and roles only, so it is safe to share. The main spreadsheet, with student data and faculty answers, stays private.</p>' +
+        title: 'The lists',
+        body: '<p>By first name, By form, By table and Faculty, in a Google Sheet of their own. It has names, forms, tables and roles only, so it is safe to share. The main spreadsheet, with student data and faculty answers, stays private.</p>' +
           '<div class="row-gap" style="margin-top:var(--s4)">' + ui.button('Make the lists', { kind: 'primary', action: 'makeLists', busy: busy, disabled: !!SM.busy }) + '</div>'
       });
     }
@@ -28,8 +28,8 @@
       ui.button('Copy link', { kind: 'plain', action: 'copyListsLink' }) + '</div>';
     return ui.card({
       title: 'The lists', aside: meal.stale ? ui.badge('Out of date', 'warn') : ui.badge('Ready', 'ok'),
-      body: stale + '<ul class="list"><li class="list-row"><span class="file-mark" aria-hidden="true">' + SM.icons.sheet + '</span><div class="main"><div class="title">' + esc(meal.listsName) + '</div>' +
-        '<div class="meta">Made ' + esc(when(meal.listsAt)) + (meal.listsBy ? ' by ' + esc(meal.listsBy) : '') + '</div></div></li></ul>' + buttons +
+      body: stale + '<p class="lists-file">' + esc(meal.listsName) + '</p>' +
+        '<p class="muted small">Made ' + esc(when(meal.listsAt)) + (meal.listsBy ? ' by ' + esc(meal.listsBy) : '') + '</p>' + buttons +
         '<div class="share-how"><p><b>To share it:</b> open the file, click Share, and add the people or groups who need the lists as Viewers.</p>' +
         '<p>Or, under General access, pick the school and "Viewer", then send the link. Anyone you share it with sees only these four lists.</p></div>'
     });
@@ -37,8 +37,9 @@
 
   function printCard() {
     return ui.card({
-      title: 'Print', hint: 'The By table list on clean pages: every table with its faculty, guests and students.',
-      body: ui.button('Print the By table list', { action: 'printList', busy: SM.busy === 'printList', disabled: !!SM.busy })
+      title: 'Print',
+      body: '<p>Every table with its faculty, guests and students, on clean pages.</p><div class="row-gap" style="margin-top:var(--s4)">' +
+        ui.button('Print the By table list', { action: 'printList', busy: SM.busy === 'printList', disabled: !!SM.busy }) + '</div>'
     });
   }
 
@@ -53,8 +54,8 @@
       });
     }
     return ui.card({
-      title: 'After the meal', hint: 'Saving the meal counts its seats and waiters toward fairness at the next one.',
-      body: '<div class="row-gap">' + ui.button('Save this meal to the year', { action: 'saveToYear', busy: SM.busy === 'saveToYear', disabled: !!SM.busy }) +
+      title: 'After the meal',
+      body: '<p>Saving the meal counts its seats and waiters toward fairness at the next one.</p><div class="row-gap" style="margin-top:var(--s4)">' + ui.button('Save this meal to the year', { action: 'saveToYear', busy: SM.busy === 'saveToYear', disabled: !!SM.busy }) +
         ui.button('Start the next meal', { kind: 'plain', action: 'go', attrs: { 'data-view': 'newMeal' } }) + '</div>'
     });
   }
@@ -64,14 +65,14 @@
     done: function (state) { return !!(state.meal && state.meal.listsMade && !state.meal.stale); },
     render: function (state) {
       var meal = state.meal || {};
-      var head = '<div class="view-head"><div><h1 id="view-title">Share</h1><p>The lists you send to the school, in their own file.</p></div></div>';
+      var head = '<div class="view-head"><h1 id="view-title">Share</h1></div>';
       if (!state.last) {
-        return head + '<div class="card">' + ui.empty({ art: 'sheet', title: 'Nothing to share yet', body: 'Sort first. Then you can make the lists here, in a separate file that is safe to share.',
+        return head + '<div class="card">' + ui.empty({ title: 'Nothing to share yet', body: 'Sort first. Then you can make the lists here, in a separate file that is safe to share.',
           actions: ui.button('Go to Seating', { kind: 'primary', action: 'go', attrs: { 'data-view': 'seating' } }) }) + '</div>';
       }
       var last = state.last;
-      head = '<div class="view-head"><div><h1 id="view-title">Share</h1>' + SM.stats([[last.seated.students, 'students'], [last.seated.faculty, 'faculty'],
-        last.seated.guests ? [last.seated.guests, last.seated.guests === 1 ? 'guest' : 'guests'] : null, [Object.keys(last.tables).length, 'tables']]) + '</div></div>';
+      head = '<div class="view-head"><h1 id="view-title">Share</h1>' + SM.figures([[last.seated.students, 'students'], [last.seated.faculty, 'faculty'],
+        last.seated.guests ? [last.seated.guests, last.seated.guests === 1 ? 'guest' : 'guests'] : null, [Object.keys(last.tables).length, 'tables']]) + '</div>';
       return head + '<div class="grid-2"><div class="stack">' + listsCard(state) + '</div><div class="stack">' + printCard() + yearCard(state) + '</div></div>' +
         (meal.sameTables ? '<p class="muted small" style="margin-top:var(--s4)">Everyone coming keeps their table from ' + esc(meal.sameTables.name) + '.</p>' : '');
     }

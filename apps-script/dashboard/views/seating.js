@@ -16,6 +16,10 @@
   var selected = null, found = null, shownMeal = null;
 
   function tone(result) { return /^pass$/i.test(result) ? 'ok' : /^warning$/i.test(result) ? 'warn' : /^fail$/i.test(result) ? 'bad' : 'quiet'; }
+  // A check's result in words on the page: Passes, Needs a look, Fails (SM Check says Pass,
+  // Warning, Fail). Anything else is shown as it is.
+  var WORDS = { ok: 'Passes', warn: 'Needs a look', bad: 'Fails' };
+  function word(result) { return WORDS[tone(result)] || String(result || ''); }
   function seatedAt(last, num) { return last && last.tables[String(num)]; }
   function peopleAt(num) { return ((SM.state.seat && SM.state.seat.people) || []).filter(function (p) { return String(p.table) === String(num); }); }
 
@@ -57,7 +61,7 @@
       '<p class="muted tiny">Kept with this sort in the spreadsheet\'s log.</p>';
     var same = state.meal && state.meal.sameTables;
     return '<div class="card">' + ui.empty({
-      art: 'table', title: 'Nobody is seated yet',
+      title: 'Nobody is seated yet',
       body: !state.people ? 'Sort needs the student list first. Set up says what is missing.'
         : SM.plural(state.people.total, 'person', 'people') + ' to seat at ' + SM.plural(state.people.tablesSet, 'table') + '. ' +
           (same ? 'Everyone who was at ' + same.name + ' keeps their table, and Sort picks the waiters again.' : 'Sort uses the Set up choices, and you can move people by hand afterwards.'),
@@ -68,17 +72,16 @@
   // ---------- After a Sort ----------
 
   function summary(state) {
-    var last = state.last, c = last.counts, need = c.warning + c.fail, checks = c.pass + need, hand = state.seat || { moved: 0, kept: 0 };
-    var line = SM.stats([[last.seated.students, 'students'], [last.seated.faculty, 'faculty'], last.seated.guests ? [last.seated.guests, last.seated.guests === 1 ? 'guest' : 'guests'] : null, [Object.keys(last.tables).length, 'tables']]);
-    var result = need ? ui.badge(SM.plural(need, 'check') + ' need' + (need === 1 ? 's' : '') + ' a look', c.fail ? 'bad' : 'warn') : ui.badge(checks + ' of ' + checks + ' checks pass', 'ok');
+    var last = state.last, c = last.counts, hand = state.seat || { moved: 0, kept: 0 };
+    var result = ui.checkResults(c);
     var handLine = [hand.moved ? SM.plural(hand.moved, 'person', 'people') + ' moved by hand' : '', hand.kept ? hand.kept + ' kept in place' : ''].filter(Boolean).join(' · ');
     var buttons = '<div class="row-gap">' + ui.button('Check again', { kind: 'plain', action: 'checkAgain', busy: SM.busy === 'checkAgain', disabled: !!SM.busy, aria: 'Check again after changing SM Seating in the spreadsheet', attrs: { title: 'After changing SM Seating in the spreadsheet' } }) +
       ui.button('Shuffle', { action: 'shuffle', busy: SM.busy === 'shuffle', disabled: !!SM.busy, aria: 'Shuffle: sort again with a different shuffle' }) +
       ui.button('Sort again', { action: 'sort', busy: SM.busy === 'sort', disabled: !!SM.busy }) + '</div>';
     var same = state.meal && state.meal.sameTables;
     var meta = [last.run ? 'Sorted ' + SM.when(last.run.time) + ' by ' + last.run.who : '', same ? 'Same tables as ' + same.name : '', handLine].filter(Boolean).join(' · ');
-    return '<div class="card"><div class="card-head seat-summary"><div class="row-gap">' + line + result + '</div>' + buttons + '</div>' +
-      '<p class="muted small seat-meta">' + esc(meta) + '</p></div>';
+    return '<section class="card" aria-label="The last sort"><div class="seat-summary"><div><div class="seat-results">' + result + '</div>' +
+      '<p class="muted small seat-meta">' + esc(meta) + '</p></div>' + buttons + '</div></section>';
   }
 
   function findBox() {
@@ -88,10 +91,11 @@
   function roomCard(state, draft) {
     var last = state.last, flags = flagsFromChecks(last);
     return ui.card({
-      title: 'The room', hint: 'Click a table to see who sits there and move people.',
+      title: 'The room',
       aside: findBox(),
       body: ui.roomMap({ tables: draft.tables, action: 'openTable', selected: selected, label: 'Tables after the sort. Use the arrow keys to move between tables, and Enter to open one.', look: function (t) { return tableLook(t, last, flags); } }) +
-        '<div class="room-legend"><span>' + ui.dot('warn') + 'No faculty, or a check needs a look</span><span>' + ui.dot('bad') + 'More people than seats</span><span><i class="is-off"></i>Not set</span></div>'
+        '<div class="room-legend"><span>' + ui.dot('warn') + 'No faculty, or a check needs a look</span><span>' + ui.dot('bad') + 'More people than seats</span><span><i class="is-off"></i>Not set</span>' +
+        '<span class="how">Click a table to see who sits there and move people.</span></div>'
     });
   }
 
@@ -101,7 +105,7 @@
     var item = function (r) {
       var i = last.check.indexOf(r);
       return '<li><button type="button" class="list-row row-button" data-action="openCheck" data-check="' + i + '">' + ui.dot(tone(r.result)) +
-        '<span class="main"><span class="title">' + esc(r.rule) + '</span></span><span class="aside">' + esc(r.result) + '</span>' + SM.icons.chevron + '</button></li>';
+        '<span class="main"><span class="title">' + esc(r.rule) + '</span></span><span class="aside result is-' + tone(r.result) + '">' + esc(word(r.result)) + '</span>' + SM.icons.chevron + '</button></li>';
     };
     var body = open.length ? '<ul class="list">' + open.map(item).join('') + '</ul>' : '<p class="muted">Every check passes.</p>';
     body += '<details class="more"><summary class="btn btn-plain btn-small">All ' + checked.length + ' checks' + SM.icons.chevron + '</summary><ul class="list">' + checked.map(item).join('') + '</ul>' +
@@ -165,7 +169,7 @@
     if (p.locked) marks.push(ui.badge('Kept here', 'quiet'));
     if (p.moved) marks.push(ui.badge('Moved by hand', 'quiet'));
     var guest = p.kind === 'Guest';
-    var what = p.kind === 'Student' ? ui.formChip(p.form) : '<span class="form-chip"><span class="dot"></span>' + esc(p.kind) + '</span>';
+    var what = p.kind === 'Student' ? ui.formChip(p.form) : ui.kindChip(p.kind);
     return '<li class="list-row person-row' + (found && found.key === p.key && p.key ? ' is-found' : '') + '"><div class="main"><div class="person-line"><span class="title">' + esc(p.name) + '</span>' + what + marks.join('') + '</div>' +
       (guest ? '<div class="meta">Moves with their host.</div>' : '<div class="person-actions">' + moveSelect(p) + keepButton(p) + '</div>') + '</div></li>';
   }
@@ -187,7 +191,7 @@
     var r = SM.state.last.check[i];
     if (!r) return;
     var details = String(r.details || 'No details.').replace(/\.\s+(?=[A-Z])/g, '.\n').split('\n');
-    SM.panel.open({ key: 'check-' + i, title: r.rule, sub: r.result, body: '<div class="notice is-' + tone(r.result) + '">' + ui.dot(tone(r.result)) + '<div class="body">' +
+    SM.panel.open({ key: 'check-' + i, title: r.rule, sub: word(r.result), body: '<div class="notice is-' + tone(r.result) + '">' + ui.dot(tone(r.result)) + '<div class="body">' +
       details.map(function (d) { return '<p>' + esc(d) + '</p>'; }).join('') + '</div></div>' +
       '<p class="muted small" style="margin-top:var(--s4)">' + ui.tabLink('SM Check', 'Open SM Check', { size: 'small' }) + '</p>' });
   }
@@ -202,8 +206,10 @@
     render: function (state, draft) {
       var mealId = state.meal ? state.meal.id : '';
       if (mealId !== shownMeal) { shownMeal = mealId; selected = null; found = null; }
-      var head = '<div class="view-head"><div><h1 id="view-title">Seating</h1><p>Sort, look over the tables, and fix anything by hand.</p></div></div>';
-      if (!state.last) return head + emptyState(state);
+      var last = state.last;
+      var head = '<div class="view-head"><h1 id="view-title">Seating</h1>' + (last ? SM.figures([[last.seated.students, 'students'], [last.seated.faculty, 'faculty'],
+        last.seated.guests ? [last.seated.guests, last.seated.guests === 1 ? 'guest' : 'guests'] : null, [Object.keys(last.tables).length, 'tables']]) : '') + '</div>';
+      if (!last) return head + emptyState(state);
       return head + '<div class="stack">' + summary(state) + '<div class="grid-2"><div class="stack">' + roomCard(state, draft) + waitersCard(state) + '</div><div class="stack">' + checksCard(state.last) + needsCard(state.last) + '</div></div></div>' +
         '<div class="view-foot">' + ui.button('Next: Share', { kind: 'primary', action: 'go', attrs: { 'data-view': 'share' } }) + '</div>';
     }

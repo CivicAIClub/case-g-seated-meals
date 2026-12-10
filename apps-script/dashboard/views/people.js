@@ -21,8 +21,8 @@
     var forms = '<ul class="list">' + c.forms.map(function (f) {
       return '<li class="list-row">' + ui.formChip(f) + '<span class="grow"></span><span class="num">' + esc(c.byForm[f] || 0) + '</span></li>';
     }).join('') +
-      '<li class="list-row"><span class="form-chip"><span class="dot"></span>Faculty</span><span class="grow"></span><span class="num">' + esc(c.faculty) + '</span></li>' +
-      (c.guests ? '<li class="list-row"><span class="form-chip"><span class="dot"></span>Guests</span><span class="grow"></span><span class="num">' + esc(c.guests) + '</span></li>' : '') + '</ul>';
+      '<li class="list-row">' + ui.kindChip('Faculty') + '<span class="grow"></span><span class="num">' + esc(c.faculty) + '</span></li>' +
+      (c.guests ? '<li class="list-row">' + ui.kindChip('Guests') + '<span class="grow"></span><span class="num">' + esc(c.guests) + '</span></li>' : '') + '</ul>';
     var aside = [];
     if (s.notComing) aside.push([s.notComing, 'not coming to this meal', 'Listed below, with each reason.']);
     if (s.chorus) aside.push([s.chorus, 'Festival Chorus faculty', 'They eat early, so they aren\'t seated. Set up has the switch.']);
@@ -49,16 +49,16 @@
   function notComingCard(a) {
     var list = a.notComing.slice().sort(function (x, y) { return (x.every ? 1 : 0) - (y.every ? 1 : 0) || x.name.localeCompare(y.name); });
     var row = function (r) {
-      var lead = r.found ? (r.what === 'Faculty' ? '<span class="form-chip"><span class="dot"></span>Faculty</span>' : ui.formChip(r.what)) : ui.badge('Matches nobody', 'warn');
+      var lead = r.found ? (r.what === 'Faculty' ? ui.kindChip('Faculty') : ui.formChip(r.what)) : ui.badge('Matches nobody', 'warn');
       return '<li class="list-row">' + '<div class="main"><div class="title">' + esc(r.name) + '</div><div class="meta">' + esc(r.why || 'No reason given') + '</div></div>' +
-        '<div class="aside">' + lead + ' ' + ui.badge(r.every ? 'Every meal' : 'This meal', 'quiet') + '</div>' +
+        '<div class="aside">' + lead + ui.badge(r.every ? 'Every meal' : 'This meal', 'quiet') + '</div>' +
         '<button type="button" class="icon-btn" data-action="ncRemove" data-row="' + esc(r.row) + '" aria-label="' + esc(r.name) + ' is coming after all: remove from the list"' + (SM.busy ? ' disabled' : '') + '>' + SM.icons.close + '</button></li>';
     };
     // This meal's rows first. A long list shows its first ten, and the rest behind "Show all".
     var SHOW = 10, rows = !list.length ? '<p class="muted">Everyone is coming. Add anyone who isn\'t, by name or from a pasted list.</p>'
       : '<ul class="list">' + list.slice(0, SHOW).map(row).join('') + '</ul>' + (list.length > SHOW ? '<details class="more"' + (showAll ? ' open' : '') + ' data-remember="ncShowAll"><summary class="btn btn-plain btn-small">Show all ' + list.length + SM.icons.chevron + '</summary><ul class="list">' + list.slice(SHOW).map(row).join('') + '</ul></details>' : '');
     return ui.card({
-      title: 'Not coming to ' + (a.meal || 'this meal'), hint: '"Every meal" is for someone away all term, such as on leave.',
+      title: 'Not coming to ' + (a.meal || 'this meal'),
       aside: ui.button('Paste a list', { action: 'pasteOpen', size: 'small' }),
       body: addOne() + '<div class="nc-list">' + rows + '</div>'
     });
@@ -96,10 +96,10 @@
     done: function (state) { return !!state.attendance; },
     render: function (state) {
       var p = state.people, a = state.attendance;
-      var head = '<div class="view-head"><div><h1 id="view-title">People</h1><p>Who\'s coming to this meal, and who isn\'t.</p></div>' +
-        (p ? SM.stats([[p.students, 'students'], [p.faculty, 'faculty'], p.guests ? [p.guests, p.guests === 1 ? 'guest' : 'guests'] : null]) : '') + '</div>';
+      var head = '<div class="view-head"><h1 id="view-title">People</h1>' +
+        (p ? SM.figures([[p.students, 'students'], [p.faculty, 'faculty'], p.guests ? [p.guests, p.guests === 1 ? 'guest' : 'guests'] : null]) : '') + '</div>';
       if (!p || !a) {
-        return head + '<div class="card">' + ui.empty({ art: 'people', title: 'No students yet', body: 'Add the student list to the spreadsheet as a tab named Students, and the faculty answers as a tab named Faculty. Then reload this page.' }) + '</div>';
+        return head + '<div class="card">' + ui.empty({ title: 'No students yet', body: 'Add the student list to the spreadsheet as a tab named Students, and the faculty answers as a tab named Faculty. Then reload this page.' }) + '</div>';
       }
       return head + '<div class="grid-2"><div class="stack">' + notComingCard(a) + '</div><div class="stack">' + comingCard(a) + facultyCard(a) + '</div></div>' +
         '<div class="view-foot">' + ui.button('Next: Seating', { kind: 'primary', action: 'go', attrs: { 'data-view': 'seating' } }) + '</div>';
@@ -191,7 +191,7 @@
         var id = 'm-' + i, on = paste.picks['m' + i] !== '';
         return '<li class="list-row"><input type="checkbox" class="checkbox" id="' + id + '" data-change="pasteKeep" data-line="m' + i + '"' + (on ? ' checked' : '') + ' aria-label="Add ' + esc(x.person.name) + '">' +
           '<label class="main" for="' + id + '"><div class="title">' + esc(x.person.name) + '</div>' + (x.typed !== x.person.name ? '<div class="meta">Typed "' + esc(x.typed) + '"</div>' : '') + '</label>' +
-          '<div class="aside">' + (x.person.what === 'Faculty' ? 'Faculty' : ui.formChip(x.person.what)) + '</div></li>';
+          '<div class="aside">' + (x.person.what === 'Faculty' ? ui.kindChip('Faculty') : ui.formChip(x.person.what)) + '</div></li>';
       }).join('') + '</ul>';
     }
     return html + '</div>';
