@@ -46,6 +46,7 @@ function makeSession(state, as, url) {
   const b = loadBundle({}, { url });
   if (state !== 'blank') {
     b.context.SM_makePracticeData();
+    addAwayAnswers(b);
     b.ui.answers.push({ text: 'Practice dinner B' }, { text: '2026-11-10' });
     b.context.SM_addPastEvent();
   } else {
@@ -64,6 +65,19 @@ function makeSession(state, as, url) {
   b.options.web = true;
   if (as) b.setUser(as);
   return b;
+}
+// Two practice faculty who wrote they won't be there, so People shows "Not coming, from what
+// they wrote": one in their only answer, one in an earlier answer that a later one doesn't repeat.
+function addAwayAnswers(b) {
+  const f = b.sheet('Faculty'), rows = f.rows(), h = rows[0];
+  const col = re => h.findIndex(c => re.test(c)) + 1;
+  const email = col(/^Email/), colleagues = col(/colleagues/i), other = col(/^OTHER/), time = col(/^Timestamp/);
+  const rowOf = address => rows.findIndex(r => r[email - 1] === address) + 1;
+  f.getRange(rowOf('reese.fillhaven@example.org'), colleagues).setValue('N/A, I will be on my honeymoon');
+  const d = rowOf('darby.standstead@example.org'), later = rows[d - 1].slice();
+  f.getRange(d, other).setValue('Traveling that week, sorry');
+  later[time - 1] = '11/06/2026 9:15:00';
+  f.getRange(rows.length + 1, 1, 1, later.length).setValues([later]);
 }
 function session(key, query, url) {
   if (query.fresh || !sessions.has(key)) sessions.set(key, makeSession(query.state in STATES ? query.state : 'empty', query.as || '', url));
