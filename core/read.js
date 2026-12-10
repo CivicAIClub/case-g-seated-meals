@@ -259,7 +259,7 @@ var SMRead = (function () {
   var AWAY = new RegExp('\\b(' + [
     '(will )?not (be )?(attending|coming|there|here|on campus|able to (come|attend|make it))',
     'wont be (there|attending|coming|on campus|here|around)',
-    'on (paternity |maternity |medical |family |parental )?leave',
+    'on (paternity |maternity |medical |family |parental )?leave', '(paternity|maternity|parental) leave', 'sabbatical',
     'cant (make it|attend|come)',
     'away (that|this) (week|day|night|weekend)',
     '(will|ill|im going to|going to) be away',
@@ -865,9 +865,10 @@ var SMRead = (function () {
         if (!p) {
           p = person(a.email, a.name, a.row);
           useAnswer(p, a);
+          // Someone left out (they wrote they're away, say) is not "seated anyway".
           need(p, m.ambiguous.length
-            ? 'Answered the faculty form with ' + (a.email ? 'an email that is not on Faculty list' : 'no email') + ', and the name matches more than one person there (' + m.ambiguous.map(function (x) { return x.name; }).join(', ') + '). Seated as typed. If they are one of these, fix the email in their Faculty row.'
-            : 'Answered the faculty form but is not on Faculty list. Seated anyway.');
+            ? 'Answered the faculty form with ' + (a.email ? 'an email that is not on Faculty list' : 'no email') + ', and the name matches more than one person there (' + m.ambiguous.map(function (x) { return x.name; }).join(', ') + ').' + (p.attending ? ' Seated as typed.' : '') + ' If they are one of these, fix the email in their Faculty row.'
+            : 'Answered the faculty form but is not on Faculty list.' + (p.attending ? ' Seated anyway.' : ''));
           return;
         }
         if (p.answered) {

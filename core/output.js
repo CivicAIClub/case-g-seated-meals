@@ -180,10 +180,10 @@ var SMOutput = (function () {
     var c = counts(result), chk = result.check;
     return 'Seated ' + plural(c.students, 'student') + ' and ' + c.faculty + ' faculty at ' + plural(result.ctx.tables.length, 'table') + '. ' +
       plural(chk.rulesNotMet, 'rule') + ' not fully met. Read SM Check, then SM Needs you. When it looks right, share the four shared tabs.' +
-      (chk.failures ? '\n\n' + chk.failures + ' hard limits failed: see the Fail rows in SM Check.' : '') + extras(model);
+      (chk.failures ? '\n\n' + (chk.failures === 1 ? '1 hard limit' : chk.failures + ' hard limits') + ' failed: see the Fail rows in SM Check.' : '') + extras(model);
   }
   function checkMessage(result) {
-    return 'Checked: ' + result.check.failures + ' failures, ' + result.check.warnings + ' warnings. Read SM Check.';
+    return 'Checked: ' + plural(result.check.failures, 'failure') + ', ' + plural(result.check.warnings, 'warning') + '. Read SM Check.';
   }
   function plural(n, word, many) { return SMRead.plural(n, word, many); }
   // The finish message for Add a past event to history. Rows that matched nobody are counted on

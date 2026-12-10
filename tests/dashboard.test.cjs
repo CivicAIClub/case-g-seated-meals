@@ -242,7 +242,7 @@ test('load, change the choices, Sort, Check again and Shuffle, all through SM_ap
   const at5 = r.state.last.tables['5'].students, at6 = r.state.last.tables['6'].students;
   rows[i][0] = 6;
   r = b.api('checkAgain', sent(r.state));
-  assert.match(r.message, /^Checked: 0 failures, \d+ warnings\. Read SM Check\.$/);
+  assert.match(r.message, /^Checked: 0 failures, \d+ warnings?\. Read SM Check\.$/);
   assert.deepEqual([r.state.last.tables['5'].students, r.state.last.tables['6'].students], [at5 - 1, at6 + 1]);
 
   // Saving settings alone, a moment after a change.

@@ -56,7 +56,7 @@
     function row(title, meta, tab) { return ui.row({ title: title, meta: meta, actions: ui.tabLink(tab, 'Open the tab', { size: 'small' }) }); }
     var list = [
       row('Students', SM.plural(s.students.count, 'student') + ' · ' + s.students.season + (s.students.setAside ? ' · ' + s.students.setAside + ' from other seasons set aside' : '') + ' · updates on its own', s.students.tab),
-      row('Faculty answers', s.faculty.count + ' answers' + (s.faculty.newest ? ' · newest ' + SM.niceDate(s.faculty.newest) : ''), s.faculty.tab),
+      row('Faculty answers', SM.plural(s.faculty.count, 'answer') + (s.faculty.newest ? ' · newest ' + SM.niceDate(s.faculty.newest) : ''), s.faculty.tab),
       row('Faculty list', s.facultyList.has ? SM.plural(s.facultyList.count, 'person', 'people') : 'Missing. With it, the tool knows full names for colleague requests and who hasn\'t answered.', s.facultyList.tab),
       row('Meals in history', SM.plural(s.history.meals, 'meal') + ' · their seats and waiters count toward fairness', s.history.tab)
     ];

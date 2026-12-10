@@ -100,7 +100,7 @@ function seatingRow(b, pick) { const rows = b.sheet('SM Seating').data; return r
 test('Check again on an untouched list passes, and rebuilds the shared tabs without changing SM Seating', () => {
   const b = sorted(), before = JSON.stringify(b.sheet('SM Seating').data);
   b.context.SM_checkAgain();
-  assert.match(b.ui.lastMessage(), /^Checked: 0 failures, \d+ warnings\. Read SM Check\.$/);
+  assert.match(b.ui.lastMessage(), /^Checked: 0 failures, \d+ warnings?\. Read SM Check\.$/);
   assert.equal(JSON.stringify(b.sheet('SM Seating').data), before);
 });
 

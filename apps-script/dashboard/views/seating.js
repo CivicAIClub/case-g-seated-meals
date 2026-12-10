@@ -51,7 +51,7 @@
     var flag = n > t.seats ? 'bad' : !seated.faculty ? 'warn' : flags[String(t.num)] || '';
     var found1 = found && String(found.table) === String(t.num);
     return { cls: 'is-on' + (found1 ? ' is-found' : ''), count: n, flag: flag,
-      label: 'Table ' + t.num + ', ' + SM.plural(n, 'person', 'people') + ' at ' + t.seats + ' seats' + (flag === 'bad' ? ', more than its seats' : !seated.faculty ? ', no faculty' : flag ? ', a check needs a look' : '') + (found1 ? ', ' + found.name + ' sits here' : '') };
+      label: 'Table ' + t.num + ', ' + SM.plural(n, 'person', 'people') + ' at ' + SM.plural(t.seats, 'seat') + (flag === 'bad' ? ', more than its seats' : !seated.faculty ? ', no faculty' : flag ? ', a check needs a look' : '') + (found1 ? ', ' + found.name + ' sits here' : '') };
   }
 
   // ---------- Before the first Sort ----------

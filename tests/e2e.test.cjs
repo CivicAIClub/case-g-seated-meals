@@ -45,7 +45,7 @@ test('practice data, a past event, Sort, Check again after a hand edit, Save, an
   const rows = b.sheet('SM Seating').data, i = rows.findIndex((r, k) => k > 1 && r[2] === 'Student' && r[0] === 5);
   rows[i][0] = 6;
   b.context.SM_checkAgain();
-  assert.match(b.ui.lastMessage(), /^Checked: 0 failures, \d+ warnings\. Read SM Check\.$/);
+  assert.match(b.ui.lastMessage(), /^Checked: 0 failures, \d+ warnings?\. Read SM Check\.$/);
   assert.ok(b.sheet('SM By table').rows().some(r => r[0] === rows[i][1]));
 
   b.context.SM_saveToHistory();
