@@ -4,7 +4,7 @@ This page is for Mr. Gibbs. It walks through one meal on the Seated Meals dashbo
 
 Open the dashboard link, signed in with your school Google account. Everything you change saves on its own ("Saved" in the top bar). The page only asks first before something that's hard to undo. The tool never has the last word: you can move anyone, and the spreadsheet's tabs are still there if you'd rather work in them.
 
-The top bar shows the meal you're working on. Under it are four steps, Set up, People, Seating and Share, each ticked when it's done.
+The top bar shows the meal you're working on, and the account you're signed in with. Under it are four steps, Set up, People, Seating and Share. The step you're on is underlined in crimson, and a finished step's number turns dark.
 
 ## 1. Set up
 
@@ -25,7 +25,7 @@ Press **Paste a list** and paste names, one per line, in any form ("Pat Example"
 
 ![People after the list is added](screens/03-people.png)
 
-The counts at the top are who's coming now. To add one person, type their name in the "Not coming" card, pick them from the list, and press **Add**. "Every meal" is for someone away all term.
+The numbers at the top are who's coming now. To add one person, type their name under "Not coming", pick them from the list, and press **Add**. "Every meal" is for someone away all term.
 
 ## 3. Seating
 
@@ -35,7 +35,7 @@ Press **Sort**. It takes a few seconds.
 
 ![Seating after the sort](screens/05-seating-sorted.png)
 
-Read the numbers first: who's seated, how many tables, and how many checks pass. A table with an orange dot is one a check wants you to look at. **Needs you** lists anything a person should decide, like a faculty answer that needs reading. **Shuffle** gives a different arrangement under the same rules.
+Read the top first: how many students, faculty and guests are seated, at how many tables, and how the checks came out. Each check says **Passes**, **Needs a look** or **Fails**. A table with a small square at its upper right is one a check names: ochre for a look, crimson for a fail. **Needs you** lists anything a person should decide, like a faculty answer that needs reading. **Shuffle** gives a different arrangement under the same rules.
 
 ![Moving people at a table](screens/06-table-after-moves.png)
 

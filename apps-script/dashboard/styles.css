@@ -37,7 +37,7 @@
   --fail: var(--crimson);    /* crimson square: fails (the words are bold black) */
 
   /* The four forms, muted so they sit with crimson and paper, and apart for colorblind eyes.
-     1 is the oldest form (seniors), 4 the youngest. A form is a small square and its name. */
+     They go in the order the forms are listed (seniors first). A form is a small square and its name. */
   --form-1: #2e3a59;         /* navy */
   --form-2: #646b33;         /* olive */
   --form-3: #a57c2b;         /* ochre */
