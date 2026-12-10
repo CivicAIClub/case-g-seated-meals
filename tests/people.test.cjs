@@ -6,6 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadBundle } = require('./helpers/fake-spreadsheet.cjs');
+const { sent } = require('./helpers/page.cjs');
 
 function practice() {
   const b = loadBundle();
@@ -16,9 +17,6 @@ function practice() {
 function addRow(b, tab, row) {
   const s = b.sheet(tab);
   s.getRange(s.getLastRow() + 1, 1, 1, row.length).setValues([row]);
-}
-function settingsOf(state) {
-  return { event: Object.assign({}, state.event), rules: state.rules.map(r => ({ id: r.id, on: r.on, value: r.value })), tables: state.tables.map(t => ({ num: t.num, inUse: t.inUse })) };
 }
 // A Students row by its shown name ("Cricket Demobrook" is legal name Gray, nickname Cricket).
 function studentRow(b, first, last) {
@@ -72,7 +70,7 @@ test('adding people to Not coming for this meal writes Meal, and they are no lon
   let s = b.api('load').state;
   const before = s.people.students;
   const ids = ['cricket', 'scout'].map(n => s.directory.find(p => p.name.toLowerCase().startsWith(n + ' demo')).id);
-  const r = b.api('addNotComing', { ids, why: 'Festival Chorus, eats early', every: false, settings: settingsOf(s) });
+  const r = b.api('addNotComing', sent(s, null, { ids, why: 'Festival Chorus, eats early', every: false }));
   assert.equal(r.stopped, undefined, r.stopped);
   assert.match(r.message, /^Added 2 to Not coming for /);
   const rows = b.sheet('Not attending').rows();

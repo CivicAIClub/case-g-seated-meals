@@ -17,8 +17,15 @@
  *   SM.api('sort', { replace: true }).then(function (answer) { ... });   ask the script
  *
  * The page talks to the script only through SM.api, which calls SM_api in Main.gs with
- * google.script.run. Every answer carries the whole state, so the page redraws from it.
+ * google.script.run. Every answer carries the whole state, so the page redraws from it (a question,
+ * confirm, comes without it, since nothing changed).
  * Anything that comes from the spreadsheet goes through SM.esc() before it is put on the page.
+ *
+ * Settings (Dec 10): the page sends only the settings the person changed (SM.changes), with the
+ * fingerprint of the tabs it was drawn from (SM.loaded), never the whole set. A page open since
+ * before someone changed a setting in the spreadsheet so can't put the old value back: the script
+ * saves the person's own changes, keeps everything else, and refuses (stale) when the person
+ * changed the same setting, so the page says to reload.
  */
 var SM = (function () {
   'use strict';
@@ -31,11 +38,15 @@ var SM = (function () {
     busy: '',           // the action waiting for the script ('sort', 'shuffle', ...), or ''
     notice: null,       // a message at the top of the screen: { tone: 'bad' or 'warn', lines: [...] }
     saving: 'idle',     // 'idle', 'saving', 'saved' or 'problem'
+    stale: false,       // true when the spreadsheet changed a setting this page was changing
+    loaded: '',         // the fingerprint of the settings tabs the page's settings came from
     where: 'web',       // 'web' (its own tab) or 'dialog' (a box inside the spreadsheet)
     ui: {}
   };
   var actions = {}, changes = {}, inputs = {};
-  var revision = 0, savedRevision = 0, saveTimer = null, saveInFlight = null;
+  // base: the settings as the spreadsheet had them when the page last heard (flat keys, as in
+  // SM.flat), for each setting the person hasn't changed since. Changes are the draft minus base.
+  var base = null, saveTimer = null, saveInFlight = null;
   var WATCHDOG_MS = 45000;
 
   // ---------- Small helpers ----------
@@ -45,9 +56,13 @@ var SM = (function () {
   function copy(v) { return JSON.parse(JSON.stringify(v)); }
   function plural(n, word, many) { return n + ' ' + (n === 1 ? word : many || word + 's'); }
   // "346 students · 56 faculty · 46 tables": numbers first, a middle dot between.
+  // The word for one of a counted thing: a count of 1 says "1 table", never "1 tables".
+  var ONE = { tables: 'table', students: 'student', seats: 'seat', guests: 'guest', people: 'person', meals: 'meal', waiters: 'waiter', assistants: 'assistant',
+    checks: 'check', rules: 'rule', forms: 'form', rows: 'row', names: 'name', answers: 'answer', moves: 'move', times: 'time' };
+  function label(n, word) { return Number(n) === 1 && ONE[word] ? ONE[word] : word; }
   function stats(parts) {
     return '<p class="stats">' + parts.filter(Boolean).map(function (p) {
-      return typeof p === 'string' ? '<span>' + p + '</span>' : '<span><b>' + esc(p[0]) + '</b> ' + esc(p[1]) + '</span>';
+      return typeof p === 'string' ? '<span>' + p + '</span>' : '<span><b>' + esc(p[0]) + '</b> ' + esc(label(p[0], p[1])) + '</span>';
     }).join('<span class="sep" aria-hidden="true">·</span>') + '</p>';
   }
   // A date written 2026-12-15 as "Tue, Dec 15".
@@ -89,7 +104,7 @@ var SM = (function () {
   // [number, label] pairs; a part that is null is left out. o: { small: true } for a smaller band.
   function figures(parts, o) {
     return '<ul class="figures' + (o && o.small ? ' is-small' : '') + '">' + parts.filter(Boolean).map(function (p) {
-      return '<li class="figure"><span class="figure-num">' + esc(p[0]) + '</span><span class="figure-label">' + esc(p[1]) + '</span></li>';
+      return '<li class="figure"><span class="figure-num">' + esc(p[0]) + '</span><span class="figure-label">' + esc(label(p[0], p[1])) + '</span></li>';
     }).join('') + '</ul>';
   }
 
@@ -131,12 +146,14 @@ var SM = (function () {
   };
 
   // A button. kind: 'primary' (one per screen), 'secondary' (the default) or 'plain' (text only).
-  // o: { action, kind, size: 'small' or 'large', disabled, busy (shows a spinner), label for
+  // o: { action, kind, size: 'small' or 'large', disabled, busy (shows a spinner and says what is
+  // happening: busyText, or the words for the action on its way in SM.BUSY_WORDS), label for
   // screen readers (aria), id, attrs }.
   SM.ui.button = function (text, o) {
     o = o || {};
     var cls = 'btn' + (o.kind === 'primary' ? ' btn-primary' : o.kind === 'plain' ? ' btn-plain' : '') + (o.size ? ' btn-' + o.size : '');
-    var a = Object.assign({ type: 'button', class: cls, id: o.id, 'data-action': o.action, disabled: o.disabled || o.busy, 'aria-label': o.aria }, o.attrs || {});
+    if (o.busy) text = o.busyText || SM.BUSY_WORDS[SM.busy] || text;
+    var a = Object.assign({ type: 'button', class: cls, id: o.id, 'data-action': o.action, disabled: o.disabled || o.busy, 'aria-label': o.busy ? undefined : o.aria }, o.attrs || {});
     return '<button' + attrs(a) + '>' + (o.busy ? '<span class="spin" aria-hidden="true"></span>' : '') + esc(text) + '</button>';
   };
   // A link that looks like a button (for opening a file or a tab in a new browser tab).
@@ -203,7 +220,7 @@ var SM = (function () {
     var c = counts, out = [];
     if (c.fail) out.push(SM.ui.badge(plural(c.fail, 'check') + (c.fail === 1 ? ' fails' : ' fail'), 'bad'));
     if (c.warning) out.push(SM.ui.badge((c.fail ? c.warning : plural(c.warning, 'check')) + (c.warning === 1 ? ' needs' : ' need') + ' a look', 'warn'));
-    if (!out.length) out.push(SM.ui.badge(c.pass + ' of ' + c.pass + ' checks pass', 'ok'));
+    if (!out.length) out.push(SM.ui.badge(c.pass === 1 ? '1 of 1 check passes' : c.pass + ' of ' + c.pass + ' checks pass', 'ok'));
     return out.join('');
   };
   // A message at the top of a screen or card. o: { tone, lines: [...], actions }. tone is 'bad' or
@@ -429,7 +446,7 @@ var SM = (function () {
           var answer;
           try { answer = JSON.parse(json); } catch (e) { done(null); SM.fatal('error', 'The script sent an answer the page couldn\'t read.'); return; }
           if (answer.noAccess) { done(null); SM.fatal('access', answer.noAccess, answer.email); return; }
-          if (answer.state) take(answer.state);
+          if (answer.state) take(answer.state, answer.saved && input ? input.changes : null);
           done(answer);
         })
         .withFailureHandler(function (err) {
@@ -443,19 +460,114 @@ var SM = (function () {
     });
   };
 
-  // A new state from the script. The draft follows it unless the person changed something since.
-  function take(state) {
-    SM.state = state;
-    if (!SM.draft || revision === savedRevision) SM.draft = { event: copy(state.event), rules: copy(state.rules), tables: copy(state.tables) };
+  // ---------- The settings: only what the person changed ----------
+
+  // What the button or the top bar says while the script works, in plain words. The times are what
+  // the live spreadsheet takes, more or less.
+  SM.BUSY_WORDS = {
+    load: 'Reading the spreadsheet, about 10 seconds',
+    sort: 'Sorting, about 15 seconds',
+    shuffle: 'Shuffling, about 15 seconds',
+    checkAgain: 'Checking, about 10 seconds',
+    makeLists: 'Making the lists, about 15 seconds',
+    saveToYear: 'Saving to the year, about 10 seconds',
+    printList: 'Getting the list ready, about 10 seconds',
+    newMeal: 'Starting the meal, about 10 seconds',
+    addNotComing: 'Adding, a few seconds',
+    removeNotComing: 'Updating, a few seconds',
+    seatAnyway: 'Saving, a few seconds',
+    move: 'Moving, a few seconds',
+    keep: 'Keeping them here, a few seconds',
+    letGo: 'Letting them go, a few seconds'
+  };
+
+  // The settings as flat keys: event.<name>, rule.<id>.on, rule.<id>.value, rules.order and
+  // table.<number>. The script's copy is SMPanel.flat in core/panel.js; tests/settings.test.cjs
+  // checks the two agree. Forms for waiters and assistants that name every form are null (All),
+  // and are kept in the forms' own order, so the same choice always looks the same.
+  var EVENT_KEYS = ['name', 'date', 'sort', 'togetherBy', 'seats', 'adults', 'waiters', 'assistants', 'waiterForms', 'assistantForms', 'seatNoAnswer', 'seatChorus', 'familyOwnTable'];
+  function flat(s, forms) {
+    var out = {};
+    EVENT_KEYS.forEach(function (k) {
+      var v = s.event[k] === undefined ? null : s.event[k];
+      if (/Forms$/.test(k) && forms && Array.isArray(v)) v = v.length === forms.length && forms.every(function (f) { return v.indexOf(f) >= 0; }) ? null : forms.filter(function (f) { return v.indexOf(f) >= 0; });
+      out['event.' + k] = v;
+    });
+    s.rules.forEach(function (r) { out['rule.' + r.id + '.on'] = !!r.on; out['rule.' + r.id + '.value'] = r.value === undefined ? null : r.value; });
+    out['rules.order'] = s.rules.map(function (r) { return r.id; });
+    s.tables.forEach(function (t) { out['table.' + t.num] = !!t.inUse; });
+    return out;
   }
+  function same(a, b) { return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b); }
+  function formsNow() { return (SM.state && SM.state.choices && SM.state.choices.forms) || []; }
+  // Puts one flat setting into a draft ({ event, rules, tables }).
+  function put(draft, key, value) {
+    var m;
+    if ((m = key.match(/^event\.(\w+)$/))) draft.event[m[1]] = copy(value);
+    else if ((m = key.match(/^rule\.(\w+)\.(on|value)$/))) draft.rules.forEach(function (r) { if (r.id === m[1]) r[m[2]] = value; });
+    else if (key === 'rules.order') draft.rules.sort(function (a, b) { return order(value, a.id) - order(value, b.id); });
+    else if ((m = key.match(/^table\.(\d+)$/))) draft.tables.forEach(function (t) { if (String(t.num) === m[1]) t.inUse = !!value; });
+  }
+  function order(list, id) { var i = (list || []).indexOf(id); return i < 0 ? 999 : i; }
+  SM.flat = flat;
+
+  // What the person changed on this page and the script hasn't saved yet: { key: { was, now } }.
+  SM.changes = function () {
+    if (!SM.draft || !base) return {};
+    var now = flat(SM.draft, formsNow()), out = {};
+    Object.keys(now).forEach(function (k) { if (Object.prototype.hasOwnProperty.call(base, k) && !same(base[k], now[k])) out[k] = { was: base[k], now: now[k] }; });
+    return out;
+  };
+  SM.unsaved = function () { return Object.keys(SM.changes()).length > 0; };
+
+  // A new state from the script. saved is the changes the script just saved (when it says so).
+  // Each setting the person hasn't changed follows the spreadsheet. One they changed keeps their
+  // value, and what it was before (so the script can still tell if the spreadsheet changed it
+  // too), unless the spreadsheet now says the same. loaded moves on only when nothing the person
+  // changed is out of step with the spreadsheet.
+  function take(state, saved) {
+    SM.state = state;
+    var fresh = flat(state, state.choices && state.choices.forms);
+    if (!SM.draft || !base) {
+      SM.draft = { event: copy(state.event), rules: copy(state.rules), tables: copy(state.tables) };
+      base = fresh;
+      SM.loaded = state.loaded || '';
+      return;
+    }
+    if (saved) Object.keys(saved).forEach(function (k) { if (Object.prototype.hasOwnProperty.call(base, k)) base[k] = copy(saved[k].now); });
+    var mine = flat(SM.draft, state.choices && state.choices.forms), draft = { event: copy(state.event), rules: copy(state.rules), tables: copy(state.tables) }, inStep = true;
+    Object.keys(fresh).forEach(function (k) {
+      var changed = Object.prototype.hasOwnProperty.call(base, k) && Object.prototype.hasOwnProperty.call(mine, k) && !same(base[k], mine[k]);
+      if (changed && !same(mine[k], fresh[k])) {
+        put(draft, k, mine[k]);
+        if (!same(base[k], fresh[k])) inStep = false;
+      } else base[k] = copy(fresh[k]);
+    });
+    Object.keys(base).forEach(function (k) { if (!Object.prototype.hasOwnProperty.call(fresh, k)) delete base[k]; });
+    SM.draft = draft;
+    if (inStep) SM.loaded = state.loaded || '';
+  }
+  // Forgets the person's unsaved changes: the next state is taken as it is.
+  function forget() { SM.draft = null; base = null; SM.stale = false; clearTimeout(saveTimer); }
+
   function showStopped(lines, tone) {
     SM.notice = { tone: tone || 'bad', lines: lines };
+    SM.render();
+  }
+  // The spreadsheet changed a setting this page was changing: nothing was saved. Says so, with a
+  // Reload button, and stops saving until the page is reloaded.
+  function showStale(text) {
+    SM.stale = true;
+    SM.saving = 'problem';
+    clearTimeout(saveTimer);
+    SM.notice = { tone: 'warn', lines: [text], actions: SM.ui.button('Reload', { kind: 'primary', size: 'small', action: 'reload' }) };
     SM.render();
   }
   // Shows what an answer says: problems and stopped at the top of the screen, a message as a toast.
   // Returns true when the action worked.
   SM.answered = function (answer, okText) {
     if (!answer) return false;
+    if (answer.stale) { showStale(answer.stopped); return false; }
     if (answer.problems && answer.problems.length) { showStopped(answer.problems); return false; }
     if (answer.stopped) { showStopped([answer.stopped], answer.busy ? 'warn' : 'bad'); return false; }
     SM.notice = null;
@@ -463,73 +575,62 @@ var SM = (function () {
     if (okText !== false && (okText || answer.message)) SM.toast(okText || String(answer.message).split('\n')[0]);
     return true;
   };
+  // What every action sends besides its own input: the person's changes and where they came from.
+  function withChanges(input) { return Object.assign({ changes: SM.changes(), loaded: SM.loaded }, input || {}); }
 
-  // Runs an action that changes the seating (sort, shuffle, check again, ...): saves any change
-  // first, marks the page busy, and draws the answer.
+  // Runs an action that changes the seating (sort, shuffle, check again, ...): waits for a save on
+  // its way, sends any change with it (the script saves it first), marks the page busy, and draws
+  // the answer.
   SM.run = function (action, input) {
     if (SM.busy) return Promise.resolve(null);
     clearTimeout(saveTimer);
     SM.busy = action;
     SM.render();
-    var sent = revision;
-    return SM.api(action, Object.assign({ settings: SM.settings() }, input || {})).then(function (answer) {
+    return (saveInFlight || Promise.resolve()).then(function () {
+      return SM.api(action, withChanges(input));
+    }).then(function (answer) {
       SM.busy = '';
-      // The script saves the settings before it does the action, so a clean answer means saved.
-      if (answer && answer.message !== undefined && !answer.problems && !answer.stopped) { savedRevision = sent; if (revision === sent) take(SM.state); }
-      else if (SM.unsaved()) saveSoon();
+      if (answer && answer.stale) { showStale(answer.stopped); return answer; }
+      if (SM.unsaved() && !SM.stale) saveSoon();
       SM.render();
       return answer;
     });
   };
 
-  // ---------- The settings: change, then save a moment later ----------
-
-  // What gets saved: only the choices, in the shape SMPanel.edits checks.
-  SM.settings = function () {
-    var e = SM.draft.event, all = SM.state.choices.forms;
-    function forms(list) { return !list || list.length === all.length ? null : list; }
-    return {
-      event: { name: e.name, date: e.date, sort: e.sort, togetherBy: e.togetherBy, seats: e.seats, adults: e.adults, waiters: e.waiters, assistants: e.assistants,
-        waiterForms: forms(e.waiterForms), assistantForms: forms(e.assistantForms), seatNoAnswer: e.seatNoAnswer, seatChorus: e.seatChorus, familyOwnTable: e.familyOwnTable },
-      rules: SM.draft.rules.map(function (r) { return { id: r.id, on: r.on, value: r.value }; }),
-      tables: SM.draft.tables.map(function (t) { return { num: t.num, inUse: t.inUse }; })
-    };
-  };
   // Changes the draft, redraws, and saves a moment later.
   SM.edit = function (fn) {
     fn(SM.draft);
-    revision++;
-    SM.notice = null;
+    SM.notice = SM.stale ? SM.notice : null;
     SM.render();
     saveSoon();
   };
   function saveSoon() {
     clearTimeout(saveTimer);
+    if (SM.stale) return;
     saveTimer = setTimeout(save, 700);
   }
   function save() {
-    if (saveInFlight) { saveSoon(); return; }
-    var sent = revision;
+    if (SM.stale) return;
+    if (saveInFlight || SM.busy) { saveSoon(); return; }
+    if (!SM.unsaved()) { SM.saving = 'idle'; renderSaveStatus(); return; }
     SM.saving = 'saving';
     renderSaveStatus();
-    saveInFlight = SM.api('saveSettings', { settings: SM.settings() }).then(function (answer) {
+    saveInFlight = SM.api('saveSettings', withChanges()).then(function (answer) {
       saveInFlight = null;
       if (!answer) { SM.saving = 'problem'; renderSaveStatus(); return; }
+      if (answer.stale) { showStale(answer.stopped); return; }
       if (answer.problems && answer.problems.length) { SM.saving = 'problem'; showStopped(answer.problems); return; }
       if (answer.stopped) { SM.saving = 'problem'; showStopped([answer.stopped], answer.busy ? 'warn' : 'bad'); if (answer.busy) saveSoon(); return; }
-      savedRevision = sent;
       SM.saving = 'saved';
-      if (revision === sent) take(SM.state);
+      if (SM.unsaved()) saveSoon();
       SM.render();
     });
   }
   // Saves now if anything is waiting. Resolves when it is saved.
   SM.flush = function () {
-    if (revision === savedRevision && !saveInFlight) return Promise.resolve();
     clearTimeout(saveTimer);
-    return (saveInFlight || Promise.resolve()).then(function () { if (revision !== savedRevision) { save(); return saveInFlight; } });
+    return (saveInFlight || Promise.resolve()).then(function () { if (SM.unsaved() && !SM.stale) { save(); return saveInFlight; } });
   };
-  SM.unsaved = function () { return revision !== savedRevision; };
 
   // ---------- Drawing ----------
 
@@ -537,8 +638,10 @@ var SM = (function () {
     var el = $('save-status');
     if (!el) return;
     var text = { idle: '', saving: 'Saving…', saved: 'Saved', problem: 'Not saved' }[SM.saving] || '';
+    // A move, keep or let go has no button of its own to say so: the top bar does.
+    if (/^(move|keep|letGo|removeNotComing)$/.test(SM.busy)) text = SM.BUSY_WORDS[SM.busy];
     el.textContent = text;
-    el.className = 'save-status' + (SM.saving === 'problem' ? ' is-problem' : '');
+    el.className = 'save-status' + (SM.saving === 'problem' && !SM.busy ? ' is-problem' : '');
   }
 
   function mealLabel() {
@@ -660,9 +763,13 @@ var SM = (function () {
     $('frame').innerHTML = '<header class="topbar">' + SM.ui.wordmark() + '<span class="divider"></span>' +
       '<div class="skeleton" style="width:180px;height:16px"></div></header><nav class="steps" aria-hidden="true">' +
       ['Set up', 'People', 'Seating', 'Share'].map(function () { return '<span class="step"><span class="skeleton" style="width:72px;height:12px"></span></span>'; }).join('') + '</nav>' +
-      '<main class="view" aria-busy="true"><div class="view-head"><div class="skeleton" style="width:240px;height:40px"></div></div>' + SM.ui.skeleton('page') + '</main>';
+      '<main class="view" aria-busy="true"><div class="view-head"><div class="skeleton" style="width:240px;height:40px"></div>' +
+      '<p class="loading-words" role="status"><span class="spin" aria-hidden="true"></span>' + esc(SM.BUSY_WORDS.load) + '</p></div>' + SM.ui.skeleton('page') + '</main>';
   }
   function start() {
+    forget();
+    SM.notice = null;
+    SM.saving = 'idle';
     shell();
     loading();
     var first = document.body.getAttribute('data-view');
