@@ -65,7 +65,7 @@
         return '<li><button type="button" class="list-row row-button">' + ui.dot(r[1]) + '<span class="main"><span class="title">' + esc(r[0]) + '</span></span><span class="aside result is-' + r[1] + '">' + esc(r[2]) + '</span>' + SM.icons.chevron + '</button></li>';
       }).join('') + '</ul>' + gap() +
       '<div class="row-gap">' + ui.badge('Ready', 'ok') + ui.badge('Out of date', 'warn') + ui.badge('Lists made', 'info') + ui.badge('Planning') + ui.badge('13', 'warn') + '</div>');
-    body += section('Notices', 'White, a hairline, a square and a rule at the left in the same color.', ui.notice({ tone: 'warn', lines: ['There are 12 more people coming than seats. Set more tables.'] }) +
+    body += section('Notices', 'White, a hairline and a square. The square and the words carry the tone.', ui.notice({ tone: 'warn', lines: ['There are 12 more people coming than seats. Set more tables.'] }) +
       ui.notice({ tone: 'bad', title: 'Not saved:', lines: ['Give the meal a name.', 'Set at least one table.'] }) + ui.notice({ tone: 'info', lines: ['Everyone who was at the winter dinner keeps their table.'] }));
     body += section('Side panel, toast and dialog', 'Square, white, a hairline, no shadow. Ink at 40% behind the panel and the dialog.',
       '<div class="row-gap">' + ui.button('Open a side panel', { action: 'kitPanel' }) + ui.button('Show a toast', { action: 'kitToast' }) + ui.button('Open a dialog', { action: 'kitDialog' }) + '</div>' +

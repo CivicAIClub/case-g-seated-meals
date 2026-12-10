@@ -40,8 +40,8 @@
 
   function addOne() {
     return '<div class="add-one" role="group" aria-label="Add one person">' +
-      ui.combobox({ id: 'nc-name', label: 'Name', input: 'ncType', placeholder: 'Type a student or faculty name', value: picked ? picked.name : undefined }) +
-      ui.field({ id: 'nc-why', label: 'Why (optional)', placeholder: 'Away with a team' }) +
+      ui.combobox({ id: 'nc-name', label: 'Name', input: 'ncType', placeholder: 'Type a name', value: picked ? picked.name : undefined }) +
+      ui.field({ id: 'nc-why', label: 'Why (optional)', placeholder: 'Team trip' }) +
       '<div class="field"><label class="label" for="nc-scope">For</label>' + scopeSelect('nc-scope', false) + '</div>' +
       '<div class="field">' + ui.button('Add', { action: 'ncAdd', disabled: !picked || !!SM.busy, busy: SM.busy === 'addNotComing' }) + '</div></div>';
   }
