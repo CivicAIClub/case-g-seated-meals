@@ -8,6 +8,11 @@
 // It can hold more than one spreadsheet (a pretend Drive), so openById and create work, and it can
 // run the script the way the web app does: no active spreadsheet, no getUi, and the signed-in
 // person's own access. See loadBundle at the bottom.
+//
+// Each spreadsheet keeps a log of reads and writes (book.io): one entry per getValues (a read)
+// and per setValues, deleteRows or clear (a write), with the tab's name. Reading a big tab is the
+// slow part in Apps Script, so tests/reads.test.cjs uses the log to check each action reads a tab
+// at most once unless it wrote to it in between.
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -28,6 +33,7 @@ function column(letters) { return [...letters].reduce((n, ch) => n * 26 + ch.cha
 class Range {
   constructor(sheet, row, col, rows = 1, cols = 1) { Object.assign(this, { sheet, row, col, rows, cols }); }
   getValues() {
+    this.sheet.note('read');
     return Array.from({ length: this.rows }, (_, i) => Array.from({ length: this.cols }, (_, j) => {
       const r = this.sheet.data[this.row + i - 1];
       const v = r ? r[this.col + j - 1] : undefined;
@@ -37,6 +43,7 @@ class Range {
   setValues(values) {
     if (values.length !== this.rows || values.some(r => r.length !== this.cols)) throw new Error('setValues: the data does not match the range size');
     this.sheet.writes++;
+    this.sheet.note('write');
     values.forEach((row, i) => row.forEach((v, j) => {
       const r = this.row + i - 1;
       if (!this.sheet.data[r]) this.sheet.data[r] = [];
@@ -71,10 +78,12 @@ class RangeList {
 let nextSheetId = 1000;
 class Sheet {
   constructor(name, data = []) {
-    Object.assign(this, { name, data: data.map(r => r.slice()), bold: new Set(), raw: new Map(), format: new Map(), bandings: [], widths: {}, frozen: 0, writes: 0, id: nextSheetId++ });
+    Object.assign(this, { name, data: data.map(r => r.slice()), bold: new Set(), raw: new Map(), format: new Map(), bandings: [], widths: {}, frozen: 0, writes: 0, id: nextSheetId++, io: null });
     this.maxRows = Math.max(1000, this.data.length);
     this.maxCols = Math.max(26, ...this.data.map(r => (r || []).length));
   }
+  // Adds a read or a write to the spreadsheet's log, when the tab belongs to one.
+  note(op) { if (this.io) this.io.push({ op, tab: this.name }); }
   getName() { return this.name; }
   setName(name) { this.name = name; return this; }
   getSheetId() { return this.id; }
@@ -95,6 +104,7 @@ class Sheet {
     this.data.splice(start - 1, n);
     this.maxRows -= n;
     this.writes++;
+    this.note('write');
     return this;
   }
   deleteRow(row) { return this.deleteRows(row, 1); }
@@ -118,7 +128,7 @@ class Sheet {
       return new Range(this, row, col, rows, cols);
     }));
   }
-  clearContents() { this.data = []; this.raw.clear(); return this; }
+  clearContents() { this.data = []; this.raw.clear(); this.note('write'); return this; }
   clearFormats() { this.bold.clear(); this.format.clear(); return this; }
   clear() { this.clearContents(); this.clearFormats(); this.bandings = []; return this; }
   setFrozenRows(n) { this.frozen = n; }
@@ -134,8 +144,10 @@ class Sheet {
 
 // One spreadsheet: its tabs, its name, and who can open it. editors is a list of emails.
 function spreadsheetFor(sheets, o = {}) {
+  const io = [];
+  for (const s of sheets.values()) s.io = io;
   const book = {
-    id: o.id || 'practice-book-1', name: o.name || 'Seated Meals practice', editors: o.editors || [], owner: o.owner || '',
+    id: o.id || 'practice-book-1', name: o.name || 'Seated Meals practice', editors: o.editors || [], owner: o.owner || '', io,
     getId() { return book.id; },
     getName() { return book.name; },
     rename(name) { book.name = name; return book; },
@@ -143,7 +155,7 @@ function spreadsheetFor(sheets, o = {}) {
     getSheetByName: name => sheets.get(name) || null,
     insertSheet: name => {
       if (sheets.has(name)) throw new Error('A sheet named "' + name + '" already exists');
-      const s = new Sheet(name); sheets.set(name, s); return s;
+      const s = new Sheet(name); s.io = io; sheets.set(name, s); return s;
     },
     deleteSheet(s) {
       if (sheets.size === 1) throw new Error('A spreadsheet must have at least one sheet.');
