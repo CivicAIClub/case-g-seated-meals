@@ -61,6 +61,9 @@ test('every switch says On or Off beside it, and an off rule is quieter with Off
   assert.match(rule('.switch:checked::after'), /transform: translateX\(18px\)/);
   // An off rule's words are the quieter gray, which reads at 4.5:1 or better on white (look.test).
   assert.match(rule('.rank-row.is-off .rank-text'), /color: var\(--muted\)/);
+  // Gray means off and nothing else: a rule that is on but waits for the other sort (Split groups,
+  // with Mix the forms) keeps ink words, so it doesn't look off (found in the Check thread).
+  assert.doesNotMatch(css, /\.is-idle \.rank-(text|num)/);
 });
 
 test('checkboxes: an empty white box with an ink edge, or a crimson box with a white check mark', async () => {

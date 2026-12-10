@@ -538,7 +538,9 @@ dialog.dialog::backdrop { background: var(--scrim); }
   transition: opacity var(--speed);
 }
 .rank-row:first-child { border-top: 0; }
-.rank-row.is-off .rank-text, .rank-row.is-idle .rank-text { color: var(--muted); }
+/* Only an off rule is gray, so gray always means off. A rule that is on but not used by this sort
+   (Split groups, with Mix the forms) keeps ink words; its gray note line says why it waits. */
+.rank-row.is-off .rank-text { color: var(--muted); }
 .rank-row.is-dragging { opacity: 0.4; }
 .rank-row.is-over::before { content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: var(--crimson); }
 .handle {
@@ -547,7 +549,7 @@ dialog.dialog::backdrop { background: var(--scrim); }
 }
 .handle:hover { color: var(--black); background: var(--paper); }
 .rank-num { font-family: var(--serif); font-size: var(--display-20); line-height: 1; color: var(--black); text-align: right; font-variant-numeric: lining-nums; }
-.rank-row.is-off .rank-num, .rank-row.is-idle .rank-num { color: var(--muted); }
+.rank-row.is-off .rank-num { color: var(--muted); }
 .rank-text { line-height: 1.45; }
 .rank-text .why { display: block; color: var(--muted); font-size: var(--text-13); }
 .inline-num { width: 48px; height: 30px; padding: 0 var(--s1); margin: 0 var(--s1); text-align: center; border: 1px solid var(--muted); border-radius: var(--corner); font-variant-numeric: tabular-nums; background: var(--white); }
