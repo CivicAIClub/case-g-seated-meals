@@ -83,12 +83,14 @@ var SMPanel = (function () {
       forms = model.forms.slice();
       var idx = SMRead.columnsOf('Students', tabs['Students'], model.event).idx;
       TOGETHER.forEach(function (t) { columns[t[1]] = idx[t[1]] >= 0; });
-      var ctx = SMSeat.prepare(model), guests = 0, seats = 0;
+      var ctx = SMSeat.prepare(model), guests = 0, seats = 0, byForm = {};
       ctx.units.forEach(function (u) { guests += u.guests.length; });
       ctx.tables.forEach(function (t) { seats += t.seats; });
+      forms.forEach(function (f) { byForm[f] = 0; });
+      ctx.students.forEach(function (s) { byForm[s.form] = (byForm[s.form] || 0) + 1; });
       people = {
         students: ctx.students.length, faculty: ctx.adults.length, guests: guests, total: ctx.students.length + ctx.adults.length + guests,
-        tablesSet: ctx.tables.length, seats: seats, season: model.season.label,
+        byForm: byForm, tablesSet: ctx.tables.length, seats: seats, season: model.season.label,
         notAttending: model.notAttending.length, locked: model.locks.length,
         chorus: model.adults.filter(function (a) { return a.chorus; }).length
       };
@@ -114,7 +116,7 @@ var SMPanel = (function () {
         waiterForms: formChoice(ev.waiterForms), assistantForms: formChoice(ev.assistantForms),
         seatNoAnswer: ev.facultyNoAnswer === 'Seat', seatChorus: ev.chorus === 'Seat', familyOwnTable: ev.familyOwnTable, seed: ev.seed
       },
-      choices: { together: together, forms: forms },
+      choices: { together: together, forms: forms, ruleOrder: SMRead.RULE_DEFAULTS.map(function (d) { return d.id; }) },
       rules: rules.map(function (r) {
         var need = NEEDS_COLUMN[r.id];
         return { id: r.id, text: ruleDefault(r.id).text, on: r.on, value: r.value, hasValue: !!HAS_VALUE[r.id], onlyFor: ONLY_FOR[r.id] || '',
@@ -123,6 +125,14 @@ var SMPanel = (function () {
       tables: tables.map(function (t) { return { num: t.num, row: t.row, inUse: t.inUse, seats: t.seats }; }),
       people: people, problems: problems, last: lastResult(tabs)
     };
+  }
+
+  // Who is signed in, for the page's top bar: the email and two letters from it ("avery.testwood"
+  // is AT). Google doesn't give the web app a name, only the email. Blank when Google doesn't say.
+  function user(email) {
+    var e = text(email), local = e.split('@')[0], words = local.split(/[._\-+]+/).filter(function (w) { return /[a-z]/i.test(w); });
+    var initials = words.length > 1 ? words[0].charAt(0) + words[words.length - 1].charAt(0) : local.replace(/[^a-z]/ig, '').slice(0, 2);
+    return { email: e, initials: initials.toUpperCase() };
   }
 
   // ---------- Writing: what a person picked, as cells to change ----------
@@ -244,5 +254,5 @@ var SMPanel = (function () {
     return n;
   }
 
-  return { TABS: TABS, state: state, edits: edits, editCount: editCount, lastResult: lastResult, problemsWith: problemsWith };
+  return { TABS: TABS, state: state, edits: edits, editCount: editCount, lastResult: lastResult, problemsWith: problemsWith, user: user };
 }());

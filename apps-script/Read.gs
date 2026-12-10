@@ -87,10 +87,13 @@ var SMRead = (function () {
     ['Not attending', 'Email', 'Email', false],
     ['Not attending', 'Name', 'Name', false],
     ['Not attending', 'Why', 'Why', false],
+    // Meal: blank means every meal; a meal's name means that meal only (added Dec 9).
+    ['Not attending', 'Meal', 'Meal', false],
     ['Locked seats', 'Email', 'Email', false],
     ['Locked seats', 'Name', 'Name', false],
     ['Locked seats', 'Table', 'Table', true],
     ['Locked seats', 'Why', 'Why', false],
+    ['Locked seats', 'Meal', 'Meal', false],
     ['Seating history', 'Event', 'Event', true],
     ['Seating history', 'Date', 'Date', true],
     ['Seating history', 'Email', 'Email', true],
@@ -458,8 +461,8 @@ var SMRead = (function () {
       'Event': [['Key', 'Value', 'Note']].concat(EVENT_DEFAULTS, columnKeywordRows()),
       'Rules': [['Rank', 'Rule', 'On', 'Value', 'Note']].concat(RULE_DEFAULTS.map(function (r, i) { return [i + 1, r.text, r.on, r.value, r.note]; })),
       'Tables': [['Table', 'Row', 'In use', 'Seats']].concat(tables),
-      'Not attending': [['Email', 'Name', 'Why']],
-      'Locked seats': [['Email', 'Name', 'Table', 'Why']],
+      'Not attending': [['Email', 'Name', 'Why', 'Meal']],
+      'Locked seats': [['Email', 'Name', 'Table', 'Why', 'Meal']],
       'Seating history': [['Event', 'Date', 'Email', 'Name', 'Table']],
       'Waiter history': [['Event', 'Date', 'Email', 'Name', 'Role']]
     };
@@ -967,12 +970,16 @@ var SMRead = (function () {
     var c = columnsOf(tab, values, ev);
     return dataRows(values).map(function (r) { return map(r, function (name) { return c.idx[name] === undefined ? '' : cellText(r, c.idx[name]); }, c.idx); });
   }
+  // Not attending and Locked seats rows, for every meal. A blank Meal (and every row from before
+  // the Meal column) means every meal; forMeal keeps the rows for one meal.
   function readNotAttending(values, ev) {
-    return readSimple('Not attending', values, ev, function (r, get) { return { row: r.row, email: get('Email'), name: get('Name'), why: get('Why') }; });
+    return readSimple('Not attending', values, ev, function (r, get) { return { row: r.row, email: get('Email'), name: get('Name'), why: get('Why'), meal: get('Meal') }; });
   }
   function readLocks(values, ev) {
-    return readSimple('Locked seats', values, ev, function (r, get) { return { row: r.row, email: get('Email'), name: get('Name'), table: get('Table'), why: get('Why') }; });
+    return readSimple('Locked seats', values, ev, function (r, get) { return { row: r.row, email: get('Email'), name: get('Name'), table: get('Table'), why: get('Why'), meal: get('Meal') }; });
   }
+  // True when a Not attending or Locked seats row applies to the meal named mealName.
+  function forMeal(row, mealName) { return text(row.meal) === '' || norm(row.meal) === norm(mealName); }
   function readSeatingHistory(values, ev) {
     return readSimple('Seating history', values, ev, function (r, get, idx) {
       return { row: r.row, event: get('Event'), date: dateKey(r.cells[idx.Date]), email: get('Email'), id: get('Email').toLowerCase(), name: get('Name'), table: wholeNumber(get('Table')) };
@@ -1051,8 +1058,8 @@ var SMRead = (function () {
       event: ev, warnings: ev.warnings, needs: needs, tables: tables, rules: rules,
       students: st.students, forms: st.forms, season: st.season, has: st.has, studentHeaders: st.headers,
       adults: fac.adults, hasFacultyList: fac.hasList,
-      notAttending: readNotAttending(tabs['Not attending'], ev),
-      locks: readLocks(tabs['Locked seats'], ev),
+      notAttending: readNotAttending(tabs['Not attending'], ev).filter(function (r) { return forMeal(r, ev.name); }),
+      locks: readLocks(tabs['Locked seats'], ev).filter(function (r) { return forMeal(r, ev.name); }),
       seatingHistory: readSeatingHistory(tabs['Seating history'], ev),
       waiterHistory: readWaiterHistory(tabs['Waiter history'], ev)
     };
@@ -1065,7 +1072,7 @@ var SMRead = (function () {
     text: text, norm: norm, isDate: isDate, dateKey: dateKey, splitNames: splitNames, wholeNumber: wholeNumber, sortText: sortText,
     nameWords: nameWords, nameKey: nameKey, matchName: matchName, closestNames: closestNames, findColumn: findColumn, columnsOf: columnsOf, dataRows: dataRows,
     setupDefaults: setupDefaults, readEvent: readEvent, readTables: readTables, readRules: readRules, ruleId: ruleId,
-    readStudents: readStudents, readFaculty: readFaculty, readNotAttending: readNotAttending, readLocks: readLocks,
+    readStudents: readStudents, readFaculty: readFaculty, readNotAttending: readNotAttending, readLocks: readLocks, forMeal: forMeal,
     readSeatingHistory: readSeatingHistory, readWaiterHistory: readWaiterHistory, readPastEvent: readPastEvent,
     readSeating: readSeating, readWorkbook: readWorkbook, roleOf: roleOf
   };
