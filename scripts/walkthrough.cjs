@@ -41,6 +41,7 @@ async function run() {
     await helpers(phone).settle();
     await phone.setViewportSize({ width: 390, height: 844 });
     await phone.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+    await phone.mouse.move(0, 0);   // off the page, so no button shows its hover color
     await phone.waitForTimeout(300);
     await phone.screenshot({ path: path.join(OUT, '16-phone.png'), fullPage: true });
     console.log('Saved docs/screens/16-phone.png');
@@ -117,6 +118,7 @@ async function advisoryDinner(step, page) {
   await page.waitForSelector('dialog[open]');
   await page.fill('#nm-name', 'Winter advisory dinner');
   await page.fill('#nm-date', '2027-01-20');
+  await page.locator('#nm-date').blur();   // so the picture doesn't show the browser's highlight in the date
   await step.shot('09-new-meal');
   await step.click('#dialog-confirm');
   await step.settle();
@@ -143,6 +145,7 @@ async function sameTablesLunch(step, page) {
   await page.waitForSelector('dialog[open]');
   await page.fill('#nm-name', 'Sit-down lunch');
   await page.fill('#nm-date', '2027-01-25');
+  await page.locator('#nm-date').blur();
   const choices = await page.$$eval('#nm-same option', options => options.map(o => [o.value, o.textContent]));
   await page.selectOption('#nm-same', choices.find(c => /Winter advisory/.test(c[1]))[0]);
   await step.shot('12-new-lunch-same-tables');
@@ -185,6 +188,7 @@ function helpers(page) {
       // Clear the last message box so it doesn't cover the screen (or float mid-page in a
       // whole-page picture).
       await page.mouse.move(0, 0);
+      await page.waitForTimeout(250);   // let a button's hover color fade before the picture
       await page.evaluate(full => { if (full) window.scrollTo(0, 0); document.getElementById('toasts').innerHTML = ''; }, !!o.full);
       await page.screenshot({ path: path.join(OUT, name + '.png'), fullPage: !!o.full });
       console.log('Saved docs/screens/' + name + '.png');

@@ -5046,6 +5046,7 @@ var SM_DASHBOARD_HTML = [
   "  .phone-part { margin-top: var(--s5); padding-top: var(--s5); border-top: var(--hairline); }",
   "  .phone-part:first-of-type { border-top: var(--section-rule); }",
   "  .phone .btn { width: 100%; }",
+  "  .phone .figures { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4) var(--s5); }",
   "}",
   "",
   "/* ---------- The component kit page (preview only) ---------- */",
