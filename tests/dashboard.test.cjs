@@ -11,6 +11,7 @@ const path = require('node:path');
 const { core, practiceTabs, workbook, student, setEvent } = require('./helpers/fixtures.cjs');
 const { plain } = require('./helpers/core.cjs');
 const { loadBundle } = require('./helpers/fake-spreadsheet.cjs');
+const { settingsOf, sent } = require('./helpers/page.cjs');
 const { page: joinPage, pageFiles } = require('../scripts/build-apps-script.cjs');
 const { SMPanel, SMRead, SMSeat, SMOutput } = core;
 
@@ -19,10 +20,6 @@ const page = joinPage();
 // The page's own source files: index.html, styles.css, app.js and views/*.js.
 const SOURCES = pageFiles().map(rel => [rel, fs.readFileSync(path.join(root, rel), 'utf8')]);
 
-// What the page would send back unchanged for a state.
-function settingsOf(state) {
-  return { event: Object.assign({}, state.event), rules: state.rules.map(r => ({ id: r.id, on: r.on, value: r.value })), tables: state.tables.map(t => ({ num: t.num, inUse: t.inUse })) };
-}
 // Applies edits to plain tab values, the way setSettings_ does in the spreadsheet.
 function apply(tabs, edits) {
   for (const name of SMPanel.TABS) {
@@ -177,9 +174,9 @@ test('choices that can\'t be used are refused in plain words, and nothing is sav
 test('text that Sheets would read as a formula is saved as text', () => {
   const b = loadBundle();
   b.context.SM_makePracticeData();
-  const s = settingsOf(b.api('load').state);
+  const state = b.api('load').state, s = settingsOf(state);
   s.event.name = '=HYPERLINK("x")';
-  assert.equal(b.api('saveSettings', { settings: s }).state.event.name, '=HYPERLINK("x")');
+  assert.equal(b.api('saveSettings', sent(state, s)).state.event.name, '=HYPERLINK("x")');
   assert.equal(b.sheet('Event').raw.get('2,2'), "'=HYPERLINK(\"x\")");
 });
 
@@ -212,7 +209,7 @@ test('load, change the choices, Sort, Check again and Shuffle, all through SM_ap
   // signed-in email, and the note when there is one.
   s.event.seatChorus = true;
   s.rules = [s.rules[1], s.rules[0]].concat(s.rules.slice(2));
-  r = b.api('sort', { settings: s, note: 'from the dashboard' });
+  r = b.api('sort', sent(r.state, s, { note: 'from the dashboard' }));
   assert.match(r.message, /^Seated 325 students and 78 faculty at 46 tables\. 0 rules not fully met\./);
   assert.deepEqual(r.state.last.seated, { students: 325, faculty: 78, guests: 6 });
   assert.deepEqual(r.state.last.run, { time: '2026-12-01 09:00', who: 'tester@example.org · from the dashboard' });
@@ -224,12 +221,17 @@ test('load, change the choices, Sort, Check again and Shuffle, all through SM_ap
   assert.equal(JSON.stringify(b.sheet('Faculty').data), facultyBefore, 'or Faculty');
   assert.equal(b.ui.shown.length, shownBefore, 'no pop-up boxes: the page shows the messages itself');
 
-  // A second Sort would replace hand edits, so the script asks first.
-  r = b.api('shuffle', { settings: s });
+  assert.equal(r.saved, true, 'the page is told its changes were saved');
+  // A second Sort would replace hand edits, so the script asks first. The question comes back
+  // without the state: nothing changed, so the page keeps what it shows.
+  const sorted = r.state;
+  r = b.api('shuffle', sent(sorted));
   assert.equal(r.confirm, 'replace');
+  assert.equal(r.state, undefined);
   assert.equal(b.sheet('SM Run log').rows().length, 2, 'nothing was sorted');
   const seatingBefore = JSON.stringify(b.sheet('SM Seating').rows());
-  r = b.api('shuffle', { settings: s, replace: true });
+  r = b.api('shuffle', sent(sorted, null, { replace: true }));
+  assert.equal(r.saved, undefined, 'nothing to save, so nothing saved');
   assert.equal(r.state.event.seed, 2);
   assert.notEqual(JSON.stringify(b.sheet('SM Seating').rows()), seatingBefore);
   assert.equal(r.state.last.counts.fail, 0);
@@ -239,31 +241,33 @@ test('load, change the choices, Sort, Check again and Shuffle, all through SM_ap
   const rows = b.sheet('SM Seating').data, i = rows.findIndex((row, k) => k > 1 && row[2] === 'Student' && row[0] === 5);
   const at5 = r.state.last.tables['5'].students, at6 = r.state.last.tables['6'].students;
   rows[i][0] = 6;
-  r = b.api('checkAgain', { settings: settingsOf(r.state) });
-  assert.match(r.message, /^Checked: 0 failures, \d+ warnings\. Read SM Check\.$/);
+  r = b.api('checkAgain', sent(r.state));
+  assert.match(r.message, /^Checked: 0 failures, \d+ warnings?\. Read SM Check\.$/);
   assert.deepEqual([r.state.last.tables['5'].students, r.state.last.tables['6'].students], [at5 - 1, at6 + 1]);
 
   // Saving settings alone, a moment after a change.
   const t = settingsOf(r.state);
   t.tables.find(x => x.num === 12).inUse = false;
-  r = b.api('saveSettings', { settings: t });
+  const before = r.state;
+  r = b.api('saveSettings', sent(before, t));
   assert.equal(r.message, 'Saved');
   assert.equal(b.sheet('Tables').rows().find(x => x[0] === 12)[2], 'No');
-  assert.equal(b.api('saveSettings', { settings: t }).message, 'Nothing to save');
+  assert.equal(b.api('saveSettings', sent(r.state, t)).message, 'Nothing to save');
+  assert.equal(b.api('saveSettings', sent(before, t)).message, 'Nothing to save', 'the same change sent twice is no conflict');
 });
 
 test('a problem in the spreadsheet comes back as words on the page, with the settings still there', () => {
   const b = loadBundle();
   let r = b.api('load');
   assert.equal(r.state.people, null);
-  r = b.api('sort', { settings: settingsOf(r.state) });
+  r = b.api('sort', sent(r.state));
   assert.equal(r.stopped, 'The Students tab is missing or empty. Download the student file as CSV and import it as a tab named Students.');
   assert.equal(r.state.event.name, 'Candlelight');
-  r = b.api('checkAgain', { settings: settingsOf(r.state) });
+  r = b.api('checkAgain', sent(r.state));
   assert.match(r.stopped, /^The Students tab is missing or empty/);
   const bad = settingsOf(r.state);
   bad.event.name = ' ';
-  assert.deepEqual(b.api('saveSettings', { settings: bad }).problems, ['Give the dinner a name.']);
+  assert.deepEqual(b.api('saveSettings', sent(r.state, bad)).problems, ['Give the dinner a name.']);
 });
 
 test('SM_api turns away an action it doesn\'t have and input it can\'t read, and never throws', () => {

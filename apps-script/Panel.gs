@@ -69,37 +69,26 @@ var SMPanel = (function () {
     return last;
   }
 
-  // Everything the dashboard shows. Never throws for a problem a person can fix: the settings are
-  // still returned, and the problem is listed in problems so the page can say what to do.
-  function state(tabs) {
-    var defaults = SMRead.setupDefaults(), problems = [];
+  // The forms, seniors first, from Students (or the usual four when Students can't be read yet).
+  // Only the student list is read here, not the whole workbook, so a save stays quick.
+  function formsFrom(tabs) {
+    try { return SMRead.readStudents(tabs['Students'], SMRead.readEvent(tabs['Event'] || SMRead.setupDefaults()['Event']), []).forms.slice(); } catch (e) { return SMRead.FORM_ORDER.slice(); }
+  }
+
+  // The page's settings as the tabs have them now: { ev, event, choices, rules, tables }. model
+  // is SMRead.readWorkbook's answer when there is one (it says which Students columns exist and
+  // the forms). With none, forms is the list to use (formsFrom when not given), and every
+  // Together choice is offered.
+  function settings(tabs, model, forms) {
+    var defaults = SMRead.setupDefaults();
     var ev = SMRead.readEvent(tabs['Event'] || defaults['Event']);
     var rules = SMRead.readRules(tabs['Rules'] || defaults['Rules'], ev);
-    var tables = SMRead.readTables(tabs['Tables'] || defaults['Tables'], ev);
-
-    var model = null, people = null, forms = SMRead.FORM_ORDER.slice(), columns = {};
-    try {
-      model = SMRead.readWorkbook(tabs);
-      forms = model.forms.slice();
+    var tables = SMRead.readTables(tabs['Tables'] || defaults['Tables'], ev), columns = {};
+    forms = model ? model.forms.slice() : (forms || formsFrom(tabs)).slice();
+    if (model) {
       var idx = SMRead.columnsOf('Students', tabs['Students'], model.event).idx;
       TOGETHER.forEach(function (t) { columns[t[1]] = idx[t[1]] >= 0; });
-      var ctx = SMSeat.prepare(model), guests = 0, seats = 0, byForm = {};
-      ctx.units.forEach(function (u) { guests += u.guests.length; });
-      ctx.tables.forEach(function (t) { seats += t.seats; });
-      forms.forEach(function (f) { byForm[f] = 0; });
-      ctx.students.forEach(function (s) { byForm[s.form] = (byForm[s.form] || 0) + 1; });
-      people = {
-        students: ctx.students.length, faculty: ctx.adults.length, guests: guests, total: ctx.students.length + ctx.adults.length + guests,
-        byForm: byForm, tablesSet: ctx.tables.length, seats: seats, season: model.season.label,
-        notAttending: model.notAttending.length, locked: model.locks.length,
-        chorus: model.adults.filter(function (a) { return a.chorus; }).length
-      };
-      model.warnings.forEach(function (w) { problems.push(w); });
-    } catch (e) {
-      ev.warnings.forEach(function (w) { problems.push(w); });
-      problems.push(e && e.message ? e.message : String(e));
     }
-
     function formChoice(list) {
       if (!list) return null;
       return forms.filter(function (f) { return list.indexOf(norm(f)) >= 0; });
@@ -108,8 +97,8 @@ var SMPanel = (function () {
     var chosen = TOGETHER.filter(function (t) { return norm(t[0]) === norm(ev.togetherBy) || (norm(ev.togetherBy) === 'boarding' && t[0] === 'Boarding or day'); })[0];
     var togetherBy = chosen ? chosen[0] : ev.togetherBy;
     if (together.indexOf(togetherBy) < 0) together.push(togetherBy);
-
     return {
+      ev: ev,
       event: {
         name: ev.name, date: ev.date, sort: ev.sort, togetherBy: togetherBy,
         seats: ev.seatsPerTable, adults: ev.adultsPerTable, waiters: ev.waitersPerTable, assistants: ev.assistantsPerTable,
@@ -122,7 +111,42 @@ var SMPanel = (function () {
         return { id: r.id, text: ruleDefault(r.id).text, on: r.on, value: r.value, hasValue: !!HAS_VALUE[r.id], onlyFor: ONLY_FOR[r.id] || '',
           needs: need || '', missing: !!(need && model && !columns[need]) };
       }),
-      tables: tables.map(function (t) { return { num: t.num, row: t.row, inUse: t.inUse, seats: t.seats }; }),
+      tables: tables.map(function (t) { return { num: t.num, row: t.row, inUse: t.inUse, seats: t.seats }; })
+    };
+  }
+
+  // Everything the dashboard shows. Never throws for a problem a person can fix: the settings are
+  // still returned, and the problem is listed in problems so the page can say what to do.
+  // o.model() and o.coming() give the model and who's coming (SMSeat.prepare) when the caller has
+  // them already (Main.gs builds them once per run); without o, they are worked out here.
+  function state(tabs, o) {
+    o = o || {};
+    var problems = [], model = null, people = null, stopped = null;
+    try {
+      model = o.model ? o.model() : SMRead.readWorkbook(tabs);
+      var ctx = o.coming ? o.coming() : SMSeat.prepare(model), guests = 0, seats = 0, byForm = {};
+      ctx.units.forEach(function (u) { guests += u.guests.length; });
+      ctx.tables.forEach(function (t) { seats += t.seats; });
+      model.forms.forEach(function (f) { byForm[f] = 0; });
+      ctx.students.forEach(function (s) { byForm[s.form] = (byForm[s.form] || 0) + 1; });
+      people = {
+        students: ctx.students.length, faculty: ctx.adults.length, guests: guests, total: ctx.students.length + ctx.adults.length + guests,
+        byForm: byForm, tablesSet: ctx.tables.length, seats: seats, season: model.season.label,
+        notAttending: model.notAttending.length, locked: SMMoves.keptCount(model.locks),
+        chorus: model.adults.filter(function (a) { return a.chorus; }).length
+      };
+      model.warnings.forEach(function (w) { problems.push(w); });
+    } catch (e) {
+      stopped = e && e.message ? e.message : String(e);
+    }
+    // Before the first Sort works out, the forms are the usual four (Students may be what stopped it).
+    var s = settings(tabs, model, SMRead.FORM_ORDER);
+    if (stopped !== null) {
+      problems = s.ev.warnings.slice();
+      problems.push(stopped);
+    }
+    return {
+      event: s.event, choices: s.choices, rules: s.rules, tables: s.tables,
       people: people, problems: problems, last: lastResult(tabs)
     };
   }
@@ -143,7 +167,7 @@ var SMPanel = (function () {
     function whole(v, min, label) {
       if (typeof v !== 'number' || isNaN(v) || Math.floor(v) !== v || v < min) out.push(label + ' has to be a whole number of at least ' + min + '.');
     }
-    if (!input || !input.event || !input.rules || !input.tables) return ['The dashboard sent nothing to save. Close it and open it again.'];
+    if (!input || !input.event || !Array.isArray(input.rules) || !Array.isArray(input.tables)) return ['The dashboard sent nothing to save. Close it and open it again.'];
     if (text(e.name) === '') out.push('Give the dinner a name.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(text(e.date)) || !SMRead.dateKey(text(e.date))) out.push('Pick the dinner\'s date.');
     if (e.sort !== 'Mixed' && e.sort !== 'Together') out.push('Pick how tables are built: mixed, or groups together.');
@@ -152,15 +176,22 @@ var SMPanel = (function () {
     whole(e.adults, 0, 'Faculty per table');
     whole(e.waiters, 0, 'Waiters per table');
     whole(e.assistants, 0, 'Assistants per table');
-    if (e.waiters > 0 && e.waiterForms && !e.waiterForms.length) out.push('Pick at least one form for waiters, or set waiters per table to 0.');
-    if (e.assistants > 0 && e.assistantForms && !e.assistantForms.length) out.push('Pick at least one form for assistants, or set assistants per table to 0.');
+    // Forms for waiters or assistants: null (every form) or a list of form names.
+    function formList(list, who) {
+      if (list === null || list === undefined) return true;
+      if (Array.isArray(list) && list.every(function (f) { return typeof f === 'string'; })) return true;
+      out.push('Pick the forms ' + who + ' come from again.');
+      return false;
+    }
+    if (formList(e.waiterForms, 'waiters') && e.waiters > 0 && e.waiterForms && !e.waiterForms.length) out.push('Pick at least one form for waiters, or set waiters per table to 0.');
+    if (formList(e.assistantForms, 'assistants') && e.assistants > 0 && e.assistantForms && !e.assistantForms.length) out.push('Pick at least one form for assistants, or set assistants per table to 0.');
     var seen = {};
     input.rules.forEach(function (r) {
-      if (!ruleDefault(r.id) || seen[r.id]) { out.push('The rules list has a rule the tool doesn\'t know, or one twice. Close the dashboard and open it again.'); return; }
+      if (!r || !ruleDefault(r.id) || seen[r.id]) { out.push('The rules list has a rule the tool doesn\'t know, or one twice. Close the dashboard and open it again.'); return; }
       seen[r.id] = true;
       if (HAS_VALUE[r.id]) whole(r.value, 1, '"' + ruleDefault(r.id).text + '"');
     });
-    if (!input.tables.some(function (t) { return t.inUse; })) out.push('Set at least one table for this dinner.');
+    if (!input.tables.some(function (t) { return t && t.inUse; })) out.push('Set at least one table for this dinner.');
     return out;
   }
 
@@ -254,5 +285,87 @@ var SMPanel = (function () {
     return n;
   }
 
-  return { TABS: TABS, state: state, edits: edits, editCount: editCount, lastResult: lastResult, problemsWith: problemsWith, user: user };
+  // ---------- Only what the person changed (Dec 10) ----------
+  //
+  // The page used to send every setting with every click, so a page opened before someone changed
+  // a setting in the spreadsheet put the old value back. Now it sends only what the person changed
+  // on the page, as { key: { was, now } }, plus the fingerprint of Event, Rules and Tables it was
+  // drawn from (state.loaded). Keys are flat: event.<name>, rule.<id>.on, rule.<id>.value,
+  // rules.order (the rule ids, most important first) and table.<number>. The page has its own copy
+  // of flat() in app.js; tests/settings.test.cjs checks the two agree.
+
+  var EVENT_KEYS = ['name', 'date', 'sort', 'togetherBy', 'seats', 'adults', 'waiters', 'assistants', 'waiterForms', 'assistantForms', 'seatNoAnswer', 'seatChorus', 'familyOwnTable'];
+
+  // A short fingerprint of the Event, Rules and Tables tabs: any change to them changes it.
+  function fingerprint(tabs) {
+    var all = JSON.stringify([tabs['Event'] || null, tabs['Rules'] || null, tabs['Tables'] || null]), h = 5381;
+    for (var i = 0; i < all.length; i++) h = ((h << 5) + h + all.charCodeAt(i)) | 0;
+    return 'f' + (h >>> 0).toString(16) + '-' + all.length;
+  }
+
+  // The settings ({ event, rules, tables }, as state() has them) as flat keys.
+  function flat(s) {
+    var out = {};
+    EVENT_KEYS.forEach(function (k) { out['event.' + k] = s.event[k] === undefined ? null : s.event[k]; });
+    s.rules.forEach(function (r) { out['rule.' + r.id + '.on'] = !!r.on; out['rule.' + r.id + '.value'] = r.value === undefined ? null : r.value; });
+    out['rules.order'] = s.rules.map(function (r) { return r.id; });
+    s.tables.forEach(function (t) { out['table.' + t.num] = !!t.inUse; });
+    return out;
+  }
+  // What changed between two settings: { key: { was, now } } (what the page sends).
+  function changes(before, after) {
+    var a = flat(before), b = flat(after), out = {};
+    Object.keys(b).forEach(function (k) { if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) out[k] = { was: a[k] === undefined ? null : a[k], now: b[k] }; });
+    return out;
+  }
+  // One setting's value, made comparable: a list of forms is a set, and every form is the same as
+  // All (null).
+  function comparable(key, v, forms) {
+    if (v === undefined) v = null;
+    if (/Forms$/.test(key) && Array.isArray(v)) {
+      var list = v.map(norm).sort();
+      return forms.every(function (f) { return list.indexOf(norm(f)) >= 0; }) ? null : list;
+    }
+    return v;
+  }
+  function sameValue(key, a, b, forms) { return JSON.stringify(comparable(key, a, forms)) === JSON.stringify(comparable(key, b, forms)); }
+
+  // Puts the page's changes on the settings as the tabs have them now. When the tabs changed since
+  // the page was drawn (loaded is not today's fingerprint), a change whose "was" is not what the
+  // tab says now is a conflict: someone changed that setting in the spreadsheet or another window.
+  // (Unless the tab already says what the person wants: then there is nothing to fight over.)
+  // Returns { problems, conflicts: [keys], settings } where settings is the whole set to save
+  // (SMPanel.edits' input). Settings the page didn't change keep the tabs' values.
+  function merge(tabs, sent, loaded) {
+    var current = settings(tabs), forms = current.choices.forms, now = flat(current), conflicts = [], problems = [];
+    var check = loaded !== fingerprint(tabs);
+    if (!sent || typeof sent !== 'object' || Array.isArray(sent)) return { problems: ['The dashboard sent something the script couldn\'t read. Reload the page.'], conflicts: [] };
+    Object.keys(sent).forEach(function (k) {
+      var c = sent[k];
+      if (!/^(event\.\w+|rule\.\w+\.(on|value)|rules\.order|table\.\d+)$/.test(k) || !c || typeof c !== 'object') {
+        if (problems.length === 0) problems.push('The dashboard sent a setting the script doesn\'t know. Reload the page.');
+        return;
+      }
+      // A key the tabs don't have (a table taken off the Tables tab, say) changed in the spreadsheet.
+      if (!Object.prototype.hasOwnProperty.call(now, k)) { conflicts.push(k); return; }
+      if (check && !sameValue(k, c.was, now[k], forms) && !sameValue(k, c.now, now[k], forms)) { conflicts.push(k); return; }
+      now[k] = c.now === undefined ? null : c.now;
+    });
+    if (problems.length || conflicts.length) return { problems: problems, conflicts: conflicts };
+
+    // Back to { event, rules, tables }. Forms that name every form are saved as All.
+    var event = {};
+    EVENT_KEYS.forEach(function (k) { event[k] = now['event.' + k]; });
+    ['waiterForms', 'assistantForms'].forEach(function (k) { if (Array.isArray(event[k]) && comparable(k, event[k], forms) === null) event[k] = null; });
+    var order = now['rules.order'], ids = current.rules.map(function (r) { return r.id; });
+    if (!Array.isArray(order) || order.length !== ids.length || ids.some(function (id) { return order.indexOf(id) < 0; })) {
+      return { problems: ['The rules list has a rule the tool doesn\'t know, or one twice. Close the dashboard and open it again.'], conflicts: [] };
+    }
+    var rules = order.map(function (id) { return { id: id, on: !!now['rule.' + id + '.on'], value: now['rule.' + id + '.value'] }; });
+    var tables = current.tables.map(function (t) { return { num: t.num, inUse: !!now['table.' + t.num] }; });
+    return { problems: [], conflicts: [], settings: { event: event, rules: rules, tables: tables } };
+  }
+
+  return { TABS: TABS, state: state, settings: settings, formsFrom: formsFrom, edits: edits, editCount: editCount, lastResult: lastResult, problemsWith: problemsWith, user: user,
+    EVENT_KEYS: EVENT_KEYS, fingerprint: fingerprint, flat: flat, changes: changes, merge: merge };
 }());

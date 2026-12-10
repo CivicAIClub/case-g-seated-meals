@@ -7,16 +7,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadBundle } = require('./helpers/fake-spreadsheet.cjs');
+const { sent } = require('./helpers/page.cjs');
 
-function settingsOf(state) {
-  return { event: Object.assign({}, state.event), rules: state.rules.map(r => ({ id: r.id, on: r.on, value: r.value })), tables: state.tables.map(t => ({ num: t.num, inUse: t.inUse })) };
-}
 // Practice data, sorted once from the page.
 function sorted() {
   const b = loadBundle();
   b.context.SM_makePracticeData();
   let s = b.api('load').state;
-  const r = b.api('sort', { settings: settingsOf(s), note: 'first try' });
+  const r = b.api('sort', sent(s, null, { note: 'first try' }));
   assert.equal(r.stopped, undefined, r.stopped);
   return { b, state: r.state };
 }
@@ -102,7 +100,7 @@ test('a person kept in place stays put through Sort again, and letting go remove
   assert.match(b.api('move', { key: p.key, to: at + 1 }).stopped, /kept in place/);
 
   for (const action of ['shuffle', 'sort']) {
-    r = b.api(action, { settings: settingsOf(r.state), replace: true });
+    r = b.api(action, sent(r.state, null, { replace: true }));
     assert.equal(r.stopped, undefined, r.stopped);
     assert.equal(Number(tableOf(r.state, p.key)), at, action + ' keeps them at table ' + at);
   }
@@ -121,10 +119,10 @@ test('a lock for another meal doesn\'t hold anyone at this meal', () => {
   const s = b.sheet('Locked seats');
   s.getRange(1, 5).setValue('Meal');
   s.getRange(2, 1, 1, 5).setValues([[p.key, p.name, other, 'For Millbrook Day', 'Millbrook Day']]);
-  let r = b.api('sort', { settings: settingsOf(state), replace: true });
+  let r = b.api('sort', sent(state, null, { replace: true }));
   assert.equal(r.state.seat.kept, 0);
   s.getRange(2, 5).setValue('');
-  r = b.api('sort', { settings: settingsOf(state), replace: true });
+  r = b.api('sort', sent(state, null, { replace: true }));
   assert.equal(Number(tableOf(r.state, p.key)), other, 'a blank Meal holds them at every meal');
   assert.equal(r.state.seat.kept, 1);
 });
@@ -141,11 +139,11 @@ test('Sort again after hand changes asks first, with how many were moved and how
   s = b.api('keep', { key: student(s, 10).key }).state;
   assert.deepEqual([s.seat.moved, s.seat.kept], [3, 2]);
 
-  const ask = b.api('sort', { settings: settingsOf(s) });
+  const ask = b.api('sort', sent(s));
   assert.equal(ask.confirm, 'replace');
   assert.deepEqual(ask.hand, { moved: 3, kept: 2 }, 'You moved 3 people by hand. Sorting again keeps the 2 you kept in place.');
   assert.equal(b.sheet('SM Run log').rows().length, 2, 'nothing sorted until they say yes');
-  const r = b.api('sort', { settings: settingsOf(s), replace: true });
+  const r = b.api('sort', sent(s, null, { replace: true }));
   assert.deepEqual([r.state.seat.moved, r.state.seat.kept], [0, 2], 'the moves are redone; the kept stay');
 });
 

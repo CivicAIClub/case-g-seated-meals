@@ -10,7 +10,8 @@
  *   - rowsFor() turns people into rows for Not attending or Locked seats, under that tab's own
  *     headers, adding a Meal header when the tab doesn't have one yet.
  *   - summary() is what the People screen shows: who's coming by form and kind, who is set aside
- *     and why, the Not coming list for this meal, and the faculty answers.
+ *     and why, the Not coming list for this meal, the faculty who wrote they won't be at this
+ *     meal (left out unless someone seats them anyway), and the faculty answers.
  * Main.gs reads the tabs, calls these, and does the writing.
  */
 var SMAttendance = (function () {
@@ -121,7 +122,7 @@ var SMAttendance = (function () {
 
   // A row of Not attending for a person this meal (meal is the meal's name) or every meal ('').
   function notComingItem(person, why, meal) {
-    return { Email: person.email || '', Name: person.name, Why: text(why), Meal: text(meal) };
+    return { Email: person.email || '', Name: person.name, Why: typeof why === 'string' || typeof why === 'number' ? text(why) : '', Meal: text(meal) };
   }
 
   // ---------- The People screen ----------
@@ -183,7 +184,10 @@ var SMAttendance = (function () {
     // faculty member (or a Faculty list row) that a person has to look at.
     var adultIds = {};
     model.adults.forEach(function (a) { adultIds[a.id] = a; });
+    // Faculty who wrote they won't be here have a list of their own (away, below), so their
+    // "Left out" rows aren't repeated here.
     var items = ctx.needs.filter(function (n) {
+      if (/^Left out: wrote/.test(n.problem)) return false;
       return n.section === 'Data problems' && ((n.email && adultIds[n.email.toLowerCase()]) || /^(Faculty list row|Answered the faculty form|Colleague|Guest|Named|On Faculty list|Said|Question)/.test(n.problem));
     }).map(function (n) {
       var a = n.email ? adultIds[n.email.toLowerCase()] : null;
@@ -191,10 +195,19 @@ var SMAttendance = (function () {
       return { name: n.name, id: a ? a.id : '', problem: n.problem, fix: fix === 'notComing' && !(a && coming[a.id]) ? 'faculty' : fix };
     });
 
+    // Faculty who answered Yes for the year but wrote that they won't be at this meal (SMRead's
+    // awayNote), in their latest answer or an earlier one (earlier: the date of that answer, or
+    // true when it has none): left out unless someone chose "Seat them anyway" for this meal.
+    var away = model.adults.filter(function (a) { return a.away; }).map(function (a) {
+      return { id: a.id, name: a.name, note: a.away, seated: !!a.seatedAnyway, earlier: a.awayFrom ? a.awayFrom.date || true : false };
+    }).sort(function (a, b) { return SMRead.sortText(a.name, b.name); });
+
     return {
       coming: { students: ctx.students.length, faculty: ctx.adults.length, guests: guests, byForm: byForm, forms: forms },
-      setAside: { otherSeasons: otherSeasons, season: model.season.label, notComing: list.filter(function (r) { return r.found; }).length, chorus: ev.chorus === 'Seat' ? 0 : chorus, chorusSeated: ev.chorus === 'Seat' ? chorus : 0 },
+      setAside: { otherSeasons: otherSeasons, season: model.season.label, notComing: list.filter(function (r) { return r.found; }).length, chorus: ev.chorus === 'Seat' ? 0 : chorus, chorusSeated: ev.chorus === 'Seat' ? chorus : 0,
+        away: away.filter(function (a) { return !a.seated; }).length },
       notComing: list,
+      away: away,
       faculty: { answered: answered.length, newest: dayOf(newest), hasList: model.hasFacultyList, noAnswer: noAnswer, seatNoAnswer: ev.facultyNoAnswer === 'Seat', families: families, items: items },
       meal: ev.name
     };

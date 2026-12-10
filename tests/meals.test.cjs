@@ -6,6 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadBundle } = require('./helpers/fake-spreadsheet.cjs');
+const { settingsOf, sent } = require('./helpers/page.cjs');
 const { loadCore, plain } = require('./helpers/core.cjs');
 
 const KEY = 'SM_SPREADSHEET_ID';
@@ -25,13 +26,10 @@ function practiceTabs() {
 function webApp(o = {}) {
   return loadBundle(practiceTabs(), Object.assign({ web: true, properties: { [KEY]: 'practice-book-1' } }, o));
 }
-function settingsOf(state) {
-  return { event: Object.assign({}, state.event), rules: state.rules.map(r => ({ id: r.id, on: r.on, value: r.value })), tables: state.tables.map(t => ({ num: t.num, inUse: t.inUse })) };
-}
 function ok(r) { assert.equal(r.stopped, undefined, r.stopped); assert.equal(r.problems, undefined, JSON.stringify(r.problems)); return r; }
 function sort(b, o = {}) {
   const state = b.api('load').state;
-  return ok(b.api('sort', Object.assign({ settings: settingsOf(state), replace: true }, o)));
+  return ok(b.api('sort', sent(state, null, Object.assign({ replace: true }, o))));
 }
 function saveToYear(b) { return ok(b.api('saveToYear', { confirmed: true })); }
 // SM Seating as { email: { table, role } } for students and faculty.
@@ -134,7 +132,8 @@ test('another person whose account can\'t open the earlier lists file gets a new
 test('the lists writer refuses any tab but the four lists, and SM Meals\' writer refuses other columns', () => {
   const b = webApp();
   sort(b);
-  const lists = b.context.SMLists.tabs(b.context.smCurrentLists_(b.context.smReadTabs_()).out);
+  b.context.smFresh_();
+  const lists = b.context.SMLists.tabs(b.context.smCurrentLists_().out);
   lists['Students'] = { rows: [['Email']], bold: [1], widths: [100] };
   assert.throws(() => b.context.writeListsFile_('', 'Test', lists), /only writes the four shared lists.*not "Students"/);
   delete lists['Students'];
@@ -195,7 +194,7 @@ test('saving before the meal\'s date warns, and saving again offers to replace t
   const c = webApp();
   const state = c.api('load').state, s = settingsOf(state);
   s.event.date = '2026-11-20';
-  ok(c.api('sort', { settings: s }));
+  ok(c.api('sort', sent(state, s)));
   assert.equal(ok(c.api('saveToYear', {})).early, false);
 });
 
@@ -218,7 +217,7 @@ test('a new meal started from a past meal gets that meal\'s settings back; from 
   s.event.waiterForms = ['Junior', 'Sophomore'];
   s.rules = s.rules.slice().reverse(); s.rules[0].on = false;
   s.tables.find(t => t.num === 47).inUse = true; s.tables.find(t => t.num === 3).inUse = false;
-  ok(b.api('saveSettings', { settings: s }));
+  ok(b.api('saveSettings', sent(state, s)));
   sort(b);
   saveToYear(b);
   const candlelight = settingsOf(b.api('load').state);
@@ -294,7 +293,7 @@ test('"Same tables as" keeps everyone\'s table from that meal and picks the wait
   assert.ok(!check.some(row => /tablemate|same table number/i.test(row[0]) && /^(Fail|Warning)$/.test(row[1])), 'the rules against repeat tables are off for this meal');
   assert.deepEqual(b.sheet('Locked seats').rows().length <= 1, true, 'Locked seats is not changed');
   // Check again keeps the same rules off.
-  r = ok(b.api('checkAgain', { settings: settingsOf(r.state) }));
+  r = ok(b.api('checkAgain', sent(r.state)));
   assert.match(r.message, /^Checked: 0 failures/);
 });
 
@@ -350,7 +349,7 @@ test('two meals back to back: waiter turns carry over, and the year view counts 
   let r = ok(b.api('newMeal', { name: 'Winter advisory dinner', date: '2027-01-26', from: SMMeals.id('Candlelight', '2026-12-15') }));
   const s = settingsOf(r.state);
   s.event.sort = 'Together'; s.event.togetherBy = 'Advisory';
-  ok(b.api('saveSettings', { settings: s }));
+  ok(b.api('saveSettings', sent(r.state, s)));
   sort(b);
   const winter = seating(b);
   const again = Object.keys(winter).filter(e => winter[e].role && candlelight[e] && candlelight[e].role);
@@ -392,9 +391,9 @@ test('renaming the meal in progress keeps its lists file', () => {
   const b = webApp();
   sort(b);
   const first = ok(b.api('makeLists', {}));
-  const s = settingsOf(b.api('load').state);
+  const state = b.api('load').state, s = settingsOf(state);
   s.event.name = 'Candlelight Dinner';
-  ok(b.api('saveSettings', { settings: s }));
+  ok(b.api('saveSettings', sent(state, s)));
   const r = ok(b.api('makeLists', {}));
   assert.equal(r.lists.id, first.lists.id);
   assert.equal(b.drive.get(r.lists.id).getName(), 'Candlelight Dinner 2026 Seating', 'renamed to match');
@@ -416,8 +415,8 @@ test('the print list is the By table list, table by table', () => {
 
 test('SM Meals rows read back as the same meals', () => {
   const meals = [
-    { name: 'Candlelight', date: '2026-12-15', status: 'Saved', now: false, listsId: 'abc', listsUrl: 'https://sheets.example.org/d/abc/edit', listsMade: '2026-12-10 10:00', listsBy: 'a@example.org', seatingKey: 's1-2', saved: '2026-12-16 08:00', sameTables: null, settings: { event: { sort: 'Mixed' } } },
-    { name: 'Lunch', date: '2027-01-05', status: 'Planning', now: true, listsId: '', listsUrl: '', listsMade: '', listsBy: '', seatingKey: '', saved: '', sameTables: { name: 'Candlelight', date: '2026-12-15' }, settings: null }
+    { name: 'Candlelight', date: '2026-12-15', status: 'Saved', now: false, listsId: 'abc', listsUrl: 'https://sheets.example.org/d/abc/edit', listsMade: '2026-12-10 10:00', listsBy: 'a@example.org', seatingKey: 's1-2', saved: '2026-12-16 08:00', sameTables: null, settings: { event: { sort: 'Mixed' } }, seatAnyway: ['omega.o@example.org', 'psi.p@example.org'] },
+    { name: 'Lunch', date: '2027-01-05', status: 'Planning', now: true, listsId: '', listsUrl: '', listsMade: '', listsBy: '', seatingKey: '', saved: '', sameTables: { name: 'Candlelight', date: '2026-12-15' }, settings: null, seatAnyway: [] }
   ];
   const back = plain(SMMeals.read(plain(SMMeals.rows(meals))));
   assert.deepEqual(back.map(m => { delete m.row; return m; }), meals);

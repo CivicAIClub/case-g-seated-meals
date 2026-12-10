@@ -23,8 +23,8 @@
     }
     var stale = meal.stale ? ui.notice({ tone: 'warn', lines: ['The seating changed after these lists were made. Update them.'] }) : '';
     var buttons = '<div class="row-gap" style="margin-top:var(--s4)">' +
-      (meal.stale ? ui.button('Update the lists', { kind: 'primary', action: 'makeLists', busy: busy, disabled: !!SM.busy }) + ui.linkButton('Open', meal.listsUrl)
-        : ui.linkButton('Open', meal.listsUrl, { kind: meal.saved ? 'secondary' : 'primary' }) + ui.button('Update the lists', { action: 'makeLists', busy: busy, disabled: !!SM.busy })) +
+      (meal.stale ? ui.button('Update the lists', { kind: 'primary', action: 'makeLists', busy: busy, busyText: 'Updating the lists, about 15 seconds', disabled: !!SM.busy }) + ui.linkButton('Open', meal.listsUrl)
+        : ui.linkButton('Open', meal.listsUrl, { kind: meal.saved ? 'secondary' : 'primary' }) + ui.button('Update the lists', { action: 'makeLists', busy: busy, busyText: 'Updating the lists, about 15 seconds', disabled: !!SM.busy })) +
       ui.button('Copy link', { kind: 'plain', action: 'copyListsLink' }) + '</div>';
     return ui.card({
       title: 'The lists', aside: meal.stale ? ui.badge('Out of date', 'warn') : ui.badge('Ready', 'ok'),

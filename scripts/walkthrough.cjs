@@ -79,7 +79,7 @@ async function candlelight(step, page) {
   await step.click('#amb-0-0');
   await step.click('[data-action="pasteAdd"]');
   await step.settle();
-  await step.shot('03-people');
+  await step.shot('03-people', { full: true });
 
   // Seating: sort, then move two students from table 3 by hand.
   await step.click('#step-seating');

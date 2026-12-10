@@ -172,24 +172,24 @@ var SMOutput = (function () {
   }
 
   function extras(model) {
-    var lines = ['Students: used ' + model.season.label + (model.season.setAside ? '; set aside ' + model.season.setAside + ' rows from other seasons.' : '.')];
+    var lines = ['Students: used ' + model.season.label + (model.season.setAside ? '; set aside ' + plural(model.season.setAside, 'row') + ' from other seasons.' : '.')];
     model.warnings.forEach(function (w) { lines.push(w); });
     return '\n\n' + lines.join('\n');
   }
   function sortMessage(model, result) {
     var c = counts(result), chk = result.check;
-    return 'Seated ' + c.students + ' students and ' + c.faculty + ' faculty at ' + result.ctx.tables.length + ' tables. ' +
-      chk.rulesNotMet + ' rules not fully met. Read SM Check, then SM Needs you. When it looks right, share the four shared tabs.' +
-      (chk.failures ? '\n\n' + chk.failures + ' hard limits failed: see the Fail rows in SM Check.' : '') + extras(model);
+    return 'Seated ' + plural(c.students, 'student') + ' and ' + c.faculty + ' faculty at ' + plural(result.ctx.tables.length, 'table') + '. ' +
+      plural(chk.rulesNotMet, 'rule') + ' not fully met. Read SM Check, then SM Needs you. When it looks right, share the four shared tabs.' +
+      (chk.failures ? '\n\n' + (chk.failures === 1 ? '1 hard limit' : chk.failures + ' hard limits') + ' failed: see the Fail rows in SM Check.' : '') + extras(model);
   }
   function checkMessage(result) {
-    return 'Checked: ' + result.check.failures + ' failures, ' + result.check.warnings + ' warnings. Read SM Check.';
+    return 'Checked: ' + plural(result.check.failures, 'failure') + ', ' + plural(result.check.warnings, 'warning') + '. Read SM Check.';
   }
-  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+  function plural(n, word, many) { return SMRead.plural(n, word, many); }
   // The finish message for Add a past event to history. Rows that matched nobody are counted on
   // their own, because people who graduated or left are expected there.
   function pastEventMessage(res, total, name, date) {
-    var lines = ['Matched ' + res.matched.length + ' of ' + total + ' rows and added them to history as ' + name + ' on ' + date + '.'];
+    var lines = ['Matched ' + res.matched.length + ' of ' + plural(total, 'row') + ' and added them to history as ' + name + ' on ' + date + '.'];
     if (res.unmatched) {
       lines.push(plural(res.unmatched, 'row') + ' matched nobody (listed in SM Needs you). That is expected for people who graduated or left. ' +
         'For anyone still at the school, type their email into their Past event row and run this again (it asks before replacing).');

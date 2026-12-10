@@ -47,6 +47,12 @@ On a phone, the link shows a short read-only summary of the meal in progress and
 
 Two people can have it open at once. Writing takes turns: if someone else is sorting, the page says "Someone else is sorting right now. Try again in a minute." SM Run log records the signed-in person's email, with an optional note. Changes save on their own, and the top bar says "Saved". It asks first only before something that's hard to undo, like replacing a seating or saving to the year.
 
+The page saves only the settings you changed, so a page left open doesn't put old values back. If someone changed the same setting in the spreadsheet or another window since your page opened, nothing is saved and the page says "These settings changed in the spreadsheet since this page opened. Reload to see them." A change to a different setting is kept alongside yours.
+
+#### How long things take
+
+On the real data (about 350 students, with Students and Past event read through IMPORTRANGE), the aim is: opening the dashboard under 10 seconds, a click under 8, and Sort and Make the lists under 15. Each click reads each tab at most once (see "Dec 10: speed and clarity" in [`docs/decisions.md`](docs/decisions.md) for the reads per action). While the script works, the button says what's happening, like "Sorting, about 15 seconds". Most of the time goes to the IMPORTRANGE tabs, so a slow day for Google Sheets is a slow day here too.
+
 The page is drawn from the Event, Rules and Tables tabs and saves into them, so the page and the tabs always agree. Someone who would rather type into the tabs still can, and the page shows what they typed the next time it opens. Saving changes only the cells for what was picked; notes, extra rows and the other tabs are left alone. People marked as not coming go into Not attending, and a seat kept on Seating goes into Locked seats, the same tabs as before. Meals are listed in one more tab the program keeps, SM Meals.
 
 The page loads nothing from the internet and talks only to this spreadsheet's own script.
@@ -151,6 +157,8 @@ Mr. Gibbs sends the faculty one Google Form, "Seated Meal - Faculty Preference F
 8. **Are you new to Pomfret this year, or would you be glad to sit with a colleague who is?** "I am new to Pomfret" is seated with someone who answered "Please pair me with a new member of the faculty". "I prefer to sit with family or a veteran colleague" is neither.
 
 The form skips questions 7 and 8 for anyone bringing family, because a person bringing family doesn't also share the table with a colleague. The tool follows the same rule: they are the only faculty at their table (see Hard limits above).
+
+Someone who writes in question 6 or 7 that they won't be there ("I will be on paternity leave", "N/A, I will be on my honeymoon", "Traveling that week, sorry", "out of town", "will miss Candlelight") is left out of this meal by default, even if they answered YES. The dashboard's People step lists them under "Not coming, from what they wrote" with their words, and **Seat them anyway** seats them at this meal (the next meal leaves them out again). SM Needs you says so too. If they answered twice and only the earlier answer says they won't be there, that still counts, and the date of that answer is shown. "Eating early for rehearsal" and "out of town guests" don't count.
 
 The form is a list of preferences for the year, not a sign-up for one dinner. For each dinner, list anyone who can't come in **Not attending**.
 

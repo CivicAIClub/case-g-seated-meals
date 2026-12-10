@@ -18,11 +18,11 @@
     var short = coming !== null && coming > seats;
     var map = ui.roomMap({
       tables: draft.tables, action: 'toggleTable', pressed: true, label: 'Tables in the dining hall. Press a table to set or clear it.',
-      look: function (t) { return { cls: t.inUse ? 'is-on' : 'is-off', pressed: t.inUse, label: 'Table ' + t.num + (t.inUse ? ', set' : ', not set') }; }
+      look: function (t) { return { cls: t.inUse ? 'is-set' : 'is-off', pressed: t.inUse, label: 'Table ' + t.num + (t.inUse ? ', set' : ', not set') }; }
     });
-    var legend = '<div class="room-legend"><span><i></i>Set</span><span><i class="is-off"></i>Not set</span><span class="how">Click a table to set or clear it, or drag across several.</span></div>';
+    var legend = '<div class="room-legend"><span><i class="is-set"></i>Set: a solid circle</span><span><i class="is-off"></i>Not set: a dashed circle</span><span class="how">Click a table to set or clear it, or drag across several.</span></div>';
     var line = SM.figures([[set.length, set.length === 1 ? 'table' : 'tables'], [seats, 'seats'], coming === null ? null : [coming, 'coming']], { small: true });
-    var warn = short ? ui.notice({ tone: 'warn', lines: ['There are ' + (coming - seats) + ' more people coming than seats. Set more tables, or add seats at each table.'] }) : '';
+    var warn = short ? ui.notice({ tone: 'warn', lines: [(coming - seats === 1 ? 'There is 1 more person' : 'There are ' + (coming - seats) + ' more people') + ' coming than seats. Set more tables, or add seats at each table.'] }) : '';
     return ui.card({ title: 'Tables', body: map + legend + '<div class="tables-count">' + line + '</div>' + (warn ? '<div style="margin-top:var(--s4)">' + warn + '</div>' : '') });
   }
 
@@ -81,7 +81,7 @@
         '<button type="button" class="handle" id="rule-handle-' + esc(r.id) + '" data-rule="' + i + '" draggable="true" aria-label="Move rule ' + (i + 1) + ': ' + esc(r.text) + '. Use the up and down arrow keys.">' + SM.icons.grip + '</button>' +
         '<span class="rank-num">' + (i + 1) + '</span>' +
         '<span class="rank-text">' + text + (why ? '<span class="why">' + esc(why) + '</span>' : '') + '</span>' +
-        '<input type="checkbox" role="switch" class="switch" id="rule-on-' + esc(r.id) + '" data-change="ruleOn" data-rule="' + i + '"' + (r.on ? ' checked' : '') + ' aria-label="Use this rule: ' + esc(r.text) + '"></li>';
+        '<label class="switch-control"><input type="checkbox" role="switch" class="switch" id="rule-on-' + esc(r.id) + '" data-change="ruleOn" data-rule="' + i + '"' + (r.on ? ' checked' : '') + ' aria-label="Use this rule: ' + esc(r.text) + '">' + SM.ui.switchWord + '</label></li>';
     }).join('');
     return ui.card({
       title: 'Rules, most important first',
@@ -184,7 +184,7 @@
       drag.moved = true;
       drag.nums.forEach(function (k) {
         var b = room.querySelector('[data-table="' + k + '"]');
-        if (b) { b.classList.toggle('is-on', drag.on); b.classList.toggle('is-off', !drag.on); }
+        if (b) { b.classList.toggle('is-set', drag.on); b.classList.toggle('is-off', !drag.on); }
       });
     });
     function finish() {

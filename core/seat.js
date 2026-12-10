@@ -22,7 +22,7 @@ var SMSeat = (function () {
   function cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
   function byKey(a, b) { return a.key - b.key || cmp(a.id, b.id); }
   function sum(list, f) { var n = 0; list.forEach(function (x) { n += f(x); }); return n; }
-  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+  function plural(n, word, many) { return SMRead.plural(n, word, many); }
   function names(list) { return list.map(function (p) { return p.name; }).join(', '); }
 
   // ---------- Step 1: who's coming, and everything Sort and Check need to know ----------
@@ -766,7 +766,7 @@ var SMSeat = (function () {
     function tablesOf(part) { return part.pieces.map(function (p) { return p.num; }).filter(function (n, i, all) { return all.indexOf(n) === i; }).sort(function (a, b) { return a - b; }); }
     plan.problems.forEach(function (part) {
       var name = label + ' "' + part.g.label + '"', nums = and(tablesOf(part));
-      if (part.how === 'split') ctx.notes.push(name + ' (' + part.g.size + ' people) is split over tables ' + nums + ': keeping it at one table would leave the tables more than ' + (plan.hi - plan.lo) + (plan.hi - plan.lo === 1 ? ' person' : ' people') + ' apart.');
+      if (part.how === 'split') ctx.notes.push(name + ' (' + plural(part.g.size, 'person', 'people') + ') is split over tables ' + nums + ': keeping it at one table would leave the tables more than ' + plural(plan.hi - plan.lo, 'person', 'people') + ' apart.');
       else if (part.how === 'rows') ctx.notes.push(name + ' could not fit at neighboring tables in one row, so it is split across rows (tables ' + nums + ').');
       else ctx.notes.push(name + ' is at tables ' + nums + ': there were not enough seats to keep every table within two people of the others.');
     });
@@ -939,7 +939,7 @@ var SMSeat = (function () {
     var adultsComing = ctx.adults.length;
     ctx.tables.forEach(function (tb) {
       var t = board.t[tb.num];
-      if (t.used > t.seats) bad.over.push('Table ' + tb.num + ': ' + t.used + ' people for ' + t.seats + ' seats.');
+      if (t.used > t.seats) bad.over.push('Table ' + tb.num + ': ' + plural(t.used, 'person', 'people') + ' for ' + plural(t.seats, 'seat') + '.');
       if (t.used > 0 && t.adults === 0) bad.adult.push('Table ' + tb.num);
     });
     // Households and guests sit with their faculty member.
@@ -976,12 +976,12 @@ var SMSeat = (function () {
     hard('Everyone sits at a table in use', bad.inUse, 'All rows are at tables marked In use.');
     hard('No table holds more people than its Seats', bad.over, 'Every table is within its Seats.');
     if (adultsComing >= ctx.tables.length) hard('Every table has at least one adult', bad.adult.map(function (t) { return t + ' has no faculty.'; }), 'Every table has faculty.');
-    else row('Every table has at least one adult', bad.adult.length ? 'Warning' : 'Pass', bad.adult.length ? 'Only ' + adultsComing + ' faculty for ' + ctx.tables.length + ' tables. No faculty at: ' + bad.adult.join(', ') + '.' : 'Every table has faculty.');
+    else row('Every table has at least one adult', bad.adult.length ? 'Warning' : 'Pass', bad.adult.length ? 'Only ' + adultsComing + ' faculty for ' + plural(ctx.tables.length, 'table') + '. No faculty at: ' + bad.adult.join(', ') + '.' : 'Every table has faculty.');
     hard('Households and guests sit with their faculty member', bad.household, 'Every household and guest is at their faculty member\'s table.');
     if (ctx.ev.familyOwnTable) {
       var familyUnits = ctx.units.filter(function (u) { return u.family; }).length;
       row('Faculty bringing family are the only faculty at their table', familyIssues.length ? 'Warning' : 'Pass', familyIssues.length
-        ? familyIssues.join('; ') + '.' + (familyUnits > ctx.tables.length ? ' There are ' + familyUnits + ' of them for ' + ctx.tables.length + ' tables.' : '') + ' To let them share on purpose, set "Faculty bringing family" in Event to Shared.'
+        ? familyIssues.join('; ') + '.' + (familyUnits > ctx.tables.length ? ' There are ' + familyUnits + ' of them for ' + plural(ctx.tables.length, 'table') + '.' : '') + ' To let them share on purpose, set "Faculty bringing family" in Event to Shared.'
         : familyUnits ? plural(familyUnits, 'household') + ' bringing family, each the only faculty at their table.' : 'Nobody is bringing family.');
     }
     hard('Locked seats are honored', bad.locks, Object.keys(ctx.lockTargets || {}).length ? 'Every locked seat is honored.' : 'No locked seats.');
@@ -989,7 +989,7 @@ var SMSeat = (function () {
     bad.adult.forEach(function (t) { needs.push({ section: 'Tables without an adult', name: t, email: '', problem: 'No faculty at this table. Move a faculty member here in SM Seating, or add one to Locked seats and Sort again.' }); });
 
     var totals = ctx.tables.map(function (tb) { return board.t[tb.num].used; }), most = Math.max.apply(null, totals), least = Math.min.apply(null, totals);
-    row('Tables evenly filled (within one person)', most - least > 1 ? 'Warning' : 'Pass', most - least > 1 ? 'Most: ' + most + ' people; least: ' + least + '. ' + (most - least === 2 && ctx.evenReason ? ctx.evenReason : ctx.ev.sort === 'Together' ? 'The Together sort keeps groups whole first.' : 'Locks, seats or hand edits make it uneven.') : 'Every table has ' + least + (most > least ? ' or ' + most : '') + ' people.');
+    row('Tables evenly filled (within one person)', most - least > 1 ? 'Warning' : 'Pass', most - least > 1 ? 'Most: ' + plural(most, 'person', 'people') + '; least: ' + least + '. ' + (most - least === 2 && ctx.evenReason ? ctx.evenReason : ctx.ev.sort === 'Together' ? 'The Together sort keeps groups whole first.' : 'Locks, seats or hand edits make it uneven.') : 'Every table has ' + (most > least ? least + ' or ' + plural(most, 'person', 'people') : plural(least, 'person', 'people')) + '.');
 
     // The rules, in rank order.
     var rulesNotMet = 0, byTable = {};
@@ -1018,7 +1018,7 @@ var SMSeat = (function () {
     var most2 = 0;
     rows.forEach(function (r) { if (r.person && r.person.kind === 'Student') most2 = Math.max(most2, (ctx.waiting.countById[r.person.id] || 0) + (SMRead.roleOf(r.role) ? 1 : 0)); });
     row('Waiters at this event, by form', 'Pass', forms.filter(function (f) { return students[f]; }).map(function (f) { return f + ': ' + plural(thisEvent[f].w, 'waiter') + ', ' + plural(thisEvent[f].a, 'assistant'); }).join('; ') + '.');
-    row('Waiting this school year, by form (this event included)', 'Pass', forms.filter(function (f) { return students[f]; }).map(function (f) { return f + ': ' + plural(year[f] || 0, 'time') + ', ' + (waitedYear[f] || 0) + ' of ' + students[f] + ' students'; }).join('; ') +
+    row('Waiting this school year, by form (this event included)', 'Pass', forms.filter(function (f) { return students[f]; }).map(function (f) { return f + ': ' + plural(year[f] || 0, 'time') + ', ' + (waitedYear[f] || 0) + ' of ' + plural(students[f], 'student'); }).join('; ') +
       '. Most times one student has waited since ' + ctx.waiting.since + ': ' + most2 + '.');
     var noWaiter = [];
     ctx.tables.forEach(function (tb) {
@@ -1049,7 +1049,7 @@ var SMSeat = (function () {
     ctx.tables.forEach(function (tb) {
       var t = board.t[tb.num], people = byTable[tb.num] || [];
       if (rule.id === 'forms') { var d = distinctForms(t); if (t.students > 0 && d < v) out.push('Table ' + tb.num + ': ' + plural(d, 'form')); }
-      else if (rule.id === 'perForm') Object.keys(t.form).forEach(function (f) { if (t.form[f] > v) out.push('Table ' + tb.num + ': ' + t.form[f] + ' ' + f + ' students'); });
+      else if (rule.id === 'perForm') Object.keys(t.form).forEach(function (f) { if (t.form[f] > v) out.push('Table ' + tb.num + ': ' + t.form[f] + ' ' + f + (t.form[f] === 1 ? ' student' : ' students')); });
       else if (rule.id === 'tablemates') {
         var byLast = {};
         people.forEach(function (p) { if (p.lastTable !== null && p.lastTable !== undefined && p.pairsAs !== false) (byLast[p.lastTable] = byLast[p.lastTable] || []).push(p); });

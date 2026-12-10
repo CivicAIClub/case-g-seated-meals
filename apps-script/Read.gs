@@ -144,7 +144,12 @@ var SMRead = (function () {
   function norm(v) { return text(v).replace(/[‘’]/g, "'").replace(/\s+/g, ' ').toLowerCase(); }
   function isDate(v) { return Object.prototype.toString.call(v) === '[object Date]'; }
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
-  function validDay(y, m, d) { return m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900; }
+  // A real day of the calendar: February 30 and April 31 are not, and February 29 only in a leap year.
+  function validDay(y, m, d) {
+    if (y < 1900 || m < 1 || m > 12 || d < 1) return false;
+    var days = [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return d <= days[m - 1];
+  }
   // A date cell or a typed date (2026-12-15 or 12/15/2026) as YYYY-MM-DD, or '' if it can't be read.
   function dateKey(v) {
     if (isDate(v)) return isNaN(v.getTime()) ? '' : v.getFullYear() + '-' + pad2(v.getMonth() + 1) + '-' + pad2(v.getDate());
@@ -163,7 +168,9 @@ var SMRead = (function () {
   function yes(v) { return /^y/.test(norm(v)); }
   function wholeNumber(v) { var s = text(v); return /^-?\d+$/.test(s) ? parseInt(s, 10) : NaN; }
   function sortText(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
-  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+  // "1 table", "2 tables": a count with its word. many is the word for more than one when it isn't
+  // word + s ("1 person", "3 people").
+  function plural(n, word, many) { return n + ' ' + (n === 1 ? word : many || word + 's'); }
   // Splits a list of names typed into one answer: commas, semicolons, "and", "&", "+" and line breaks.
   function splitNames(v) {
     return text(v).split(/\s*(?:,|;|&|\+|\r?\n|\band\b)\s*/i).map(text).filter(function (s) { return s !== ''; });
@@ -247,9 +254,29 @@ var SMRead = (function () {
   // anyone!", "I don't really have a preference", "happy to sit with most faculty").
   var ANYONE = /\b(anyone|anybody|any one|everyone|everybody|whoever|most (faculty|people|colleagues|folks)|no (real |strong |particular )?preferences?|(dont|do not|doesnt|does not|really dont) (really )?(have (a|any) preferences?|mind|care|matter))\b/;
   // An answer that says the person won't be at the dinner ("will not be attending dinner.", "I
-  // will be on paternity leave this week", "I will not be on campus").
-  var AWAY = /\b((will )?not (be )?(attending|coming|there|here|on campus|able to (come|attend|make it))|wont be (there|attending|coming|on campus|here)|on (paternity |maternity |medical |family )?leave|cant (make it|attend|come)|away (that|this) (week|day|night))\b/;
-  function awayNote(v) { return text(v) !== '' && AWAY.test(answerKey(v)) ? text(v) : ''; }
+  // will be on paternity leave this week", "I will not be on campus", "N/A, I will be on my
+  // honeymoon", "Traveling that week, sorry"). Eating early for a Festival Chorus rehearsal is
+  // not one: the chorus has its own question.
+  var AWAY = new RegExp('\\b(' + [
+    '(will )?not (be )?(attending|coming|there|here|on campus|able to (come|attend|make it))',
+    'wont be (there|attending|coming|on campus|here|around)',
+    'on (paternity |maternity |medical |family |parental )?leave', '(paternity|maternity|parental) leave', 'sabbatical',
+    'cant (make it|attend|come)',
+    'away (that|this) (week|day|night|weekend)',
+    '(will|ill|im going to|going to) be away',
+    'honeymoon', 'vacation', 'travell?ing',
+    'out of (town|(the )?country)',
+    '(will|ill|going to|gonna) miss (it|this( dinner| meal| one| event)?|the (dinner|meal|event)|candle ?light)',
+    'missing (it|this( dinner| meal| one| event)?|the (dinner|meal|event)|candle ?light)'
+  ].join('|') + ')\\b');
+  // Words that look like those but don't say the person is away: guests coming from out of town,
+  // a spouse who is the one traveling, someone back from a leave or a trip, and "not missing it".
+  // They are taken out before AWAY is tried.
+  var NOT_AWAY = new RegExp('\\b(from out of (town|(the )?country)|out of (town|(the )?country) (guests?|visitors?|family|relatives|friends?|parents|grandparents)|' +
+    '(back|returning|returned|home) from (my |a |the |our )?(paternity |maternity |medical |family |parental )?(leave|sabbatical|vacation|honeymoon|travels?|travell?ing|trip)|' +
+    '(not|never|wouldnt dream of|wouldnt think of) (be )?missing|' +
+    '(he|she|they|spouse|husband|wife|partner|kids|children|son|daughter|family|parents)( is| s| are| will be| ll be| will| re)? (away|travell?ing|on vacation|out of (town|(the )?country)))\\b', 'g');
+  function awayNote(v) { return text(v) !== '' && AWAY.test(answerKey(v).replace(NOT_AWAY, ' ')) ? text(v) : ''; }
   // The colleagues answer as names. Names may be split by commas, "and", new lines, or periods
   // ("Avery Testwood. Blake Samplefield.Casey Mockstone"); a period after a title or an initial
   // ("Dr. Testwood", "J. Testwood", "St. Laurent") does not split, and a title is dropped.
@@ -739,8 +766,16 @@ var SMRead = (function () {
   // Faculty come from the form responses (Faculty) and the optional Faculty list, joined by email.
   // Returns every known adult with: attending, guests, household links, colleague requests, New or
   // Mentor, and their group from the Faculty list. Problems go to needs.
-  function readFaculty(formValues, listValues, ev, needs) {
+  //
+  // The form is for the whole year, so some people answer Yes and then write in the colleagues or
+  // Other box that they won't be at this dinner ("on paternity leave", "not on campus"). They are
+  // left out of this meal (away is what they wrote), unless someone chose "Seat them anyway" on
+  // People: seatAnyway is { id: true } for those people, kept with the meal in SM Meals. A note
+  // in an earlier answer counts too, when a later answer doesn't say it again: a second answer is
+  // usually about something else (a guest, a colleague), so the note isn't lost.
+  function readFaculty(formValues, listValues, ev, needs, seatAnyway) {
     var adults = [], byId = {};
+    seatAnyway = seatAnyway || {};
     function need(p, problem) { needs.push({ section: 'Data problems', name: p.name, email: p.email, problem: problem }); }
     // The name shown everywhere, split into first and last name for sorting and matching.
     function setName(p, name) {
@@ -760,16 +795,35 @@ var SMRead = (function () {
     // name still matches. The saved match keys are dropped so they include the typed name.
     function useAnswer(p, a) {
       if (a.name && (!p.onList || !p.name)) setName(p, a.name);
-      else if (a.name && nameKey(a.name) !== nameKey(p.name)) p.otherNames.push(splitFacultyName(a.name));
+      else if (a.name && nameKey(a.name) !== nameKey(p.name) && !p.otherNames.some(function (o) { return nameKey(o.first + ' ' + o.last) === nameKey(splitFacultyName(a.name).first + ' ' + splitFacultyName(a.name).last); })) p.otherNames.push(splitFacultyName(a.name));
       p.matchKeys = null;
       p.answered = true;
       p.answer = a;
       p.chorus = yes(a.chorus);
       // In the Festival Chorus: they eat early, so they have no seat unless Event says to seat them.
       p.attending = !/^n/.test(norm(a.attend)) && !(p.chorus && ev.chorus !== 'Seat');
+      // Wrote that they won't be at this dinner, in this answer or an earlier one: left out,
+      // unless someone said to seat them anyway. awayFrom is the earlier answer it came from.
+      p.away = ''; p.awayFrom = null;
+      if (p.attending) {
+        p.away = awayOf(a);
+        if (!p.away) {
+          var earlier = (a.earlier || []).filter(awayOf).sort(function (x, y) { return y.time - x.time || y.row - x.row; })[0];
+          if (earlier) { p.away = awayOf(earlier); p.awayFrom = { row: earlier.row, date: earlier.date }; }
+        }
+      }
+      p.seatedAnyway = !!(p.away && seatAnyway[p.id]);
+      if (p.away && !p.seatedAnyway) p.attending = false;
       var n = norm(a.newText);
       p.isNew = /^i(\W?m| am) new/.test(n);
       p.isMentor = !p.isNew && (n.indexOf('glad') >= 0 || n.indexOf('pair me with a new') >= 0);
+    }
+    function awayOf(a) { return awayNote(a.colleagues) || awayNote(a.other); }
+    // The later of two answers from one person, which keeps the other (and what it kept) as earlier.
+    function later(a, b) {
+      var keep = !(a.time < b.time) ? a : b, drop = keep === a ? b : a;
+      keep.earlier = (keep.earlier || []).concat([drop], drop.earlier || []);
+      return keep;
     }
     var hasList = !!(listValues && listValues.length > 1), answers = [];
     if (hasList) {
@@ -786,12 +840,13 @@ var SMRead = (function () {
       dataRows(formValues).forEach(function (r) {
         var a = { row: r.row, email: cellText(r, idx.Email), name: cellText(r, idx.Name), attend: cellText(r, idx.Attend), chorus: cellText(r, idx.Chorus),
           guests: cellText(r, idx.Guests), seats: cellText(r, idx['Guest seats']), other: cellText(r, idx['Other needs']),
-          colleagues: cellText(r, idx.Colleagues), newText: cellText(r, idx.New), time: idx.Timestamp >= 0 ? timeValue(r.cells[idx.Timestamp]) : NaN };
+          colleagues: cellText(r, idx.Colleagues), newText: cellText(r, idx.New), time: idx.Timestamp >= 0 ? timeValue(r.cells[idx.Timestamp]) : NaN,
+          date: idx.Timestamp >= 0 ? dateKey(r.cells[idx.Timestamp]) : '' };
         var key = a.email ? a.email.toLowerCase() : 'faculty-row:' + r.row, before = latest[key];
         if (before) {
-          var later = !(a.time < before.time) ? a : before, earlier = later === a ? before : a;
-          needs.push({ section: 'Data problems', name: (byId[key] && byId[key].name) || later.name, email: later.email, problem: 'Answered the faculty form twice (rows ' + earlier.row + ' and ' + later.row + '). Used the later answer, row ' + later.row + '.' });
-          latest[key] = later;
+          var kept = later(a, before), dropped = kept === a ? before : a;
+          needs.push({ section: 'Data problems', name: (byId[key] && byId[key].name) || kept.name, email: kept.email, problem: 'Answered the faculty form twice (rows ' + dropped.row + ' and ' + kept.row + '). Used the later answer, row ' + kept.row + '.' });
+          latest[key] = kept;
         } else latest[key] = a;
       });
       Object.keys(latest).forEach(function (k) { answers.push(latest[k]); });
@@ -814,21 +869,24 @@ var SMRead = (function () {
         if (!p) {
           p = person(a.email, a.name, a.row);
           useAnswer(p, a);
+          // Someone left out (they wrote they're away, say) is not "seated anyway".
           need(p, m.ambiguous.length
-            ? 'Answered the faculty form with ' + (a.email ? 'an email that is not on Faculty list' : 'no email') + ', and the name matches more than one person there (' + m.ambiguous.map(function (x) { return x.name; }).join(', ') + '). Seated as typed. If they are one of these, fix the email in their Faculty row.'
-            : 'Answered the faculty form but is not on Faculty list. Seated anyway.');
+            ? 'Answered the faculty form with ' + (a.email ? 'an email that is not on Faculty list' : 'no email') + ', and the name matches more than one person there (' + m.ambiguous.map(function (x) { return x.name; }).join(', ') + ').' + (p.attending ? ' Seated as typed.' : '') + ' If they are one of these, fix the email in their Faculty row.'
+            : 'Answered the faculty form but is not on Faculty list.' + (p.attending ? ' Seated anyway.' : ''));
           return;
         }
         if (p.answered) {
-          var keep = !(a.time < p.answer.time) ? a : p.answer, drop = keep === a ? p.answer : a;
+          var keep = later(a, p.answer);
           need(p, 'Answered the faculty form twice (rows ' + Math.min(a.row, p.answer.row) + ' and ' + Math.max(a.row, p.answer.row) + '), once with ' + typedEmail(a) + '. Used the later answer, row ' + keep.row + '.');
-          if (drop === a) return;
+          // The earlier one may say they won't be at this dinner, so the kept answer is read again.
+          useAnswer(p, keep);
+          return;
         } else {
           need(p, 'Faculty row ' + a.row + ' has ' + typedEmail(a) + '. Matched to ' + p.name + ' by name, so their list email is used.');
         }
         useAnswer(p, a);
       });
-      var singers = adults.filter(function (x) { return x.answered && x.chorus && !x.attending && !/^n/.test(norm(x.answer.attend)); }).length;
+      var singers = adults.filter(function (x) { return x.answered && x.chorus && !x.attending && !x.away && !/^n/.test(norm(x.answer.attend)); }).length;
       if (singers) ev.warnings.push('Faculty: ' + singers + ' in the Festival Chorus, so not seated. To seat them at another dinner, set "Festival Chorus" in Event to Seat.');
     }
 
@@ -866,7 +924,8 @@ var SMRead = (function () {
     // coming with p, so is seated with them.
     function linkPartner(p, q) {
       if (q.answered && !q.attending) {
-        need(p, p.name + ' named ' + q.name + ' as joining, but ' + q.name + (q.chorus && !/^n/.test(norm(q.answer.attend)) ? ' is in the Festival Chorus' : ' answered No') + ', so ' + q.name + ' is not seated.');
+        var why = q.away ? ' wrote they won\'t be at this dinner' : q.chorus && !/^n/.test(norm(q.answer.attend)) ? ' is in the Festival Chorus' : ' answered No';
+        need(p, p.name + ' named ' + q.name + ' as joining, but ' + q.name + why + ', so ' + q.name + ' is not seated.');
         return;
       }
       if (!q.answered && !q.joinedBy) {
@@ -915,8 +974,12 @@ var SMRead = (function () {
 
     adults.forEach(function (p) {
       // Someone singing who also asked for guest seats: their family has no host at a table.
-      if (p.answered && p.chorus && !p.attending && seatsAnswer(p.answer.seats).seats > 0) {
+      if (p.answered && p.chorus && !p.attending && !p.away && seatsAnswer(p.answer.seats).seats > 0) {
         need(p, 'Is in the Festival Chorus, so not seated, but asked for ' + plural(seatsAnswer(p.answer.seats).seats, 'guest seat') + '. No seat is held for their family. Ask them what their family will do.');
+      }
+      if (p.answered && p.away && !p.seatedAnyway) {
+        need(p, 'Left out: wrote "' + p.away.replace(/[\s.!,;:]+$/, '') + '"' + (p.awayFrom ? ' in an earlier answer (row ' + p.awayFrom.row + (p.awayFrom.date ? ', ' + p.awayFrom.date : '') + ')' : '') +
+          '. If that\'s wrong, seat them from People.');
       }
       if (!p.answered || !p.attending) return;
       var a = p.answer, q4 = guestAnswer(a.guests), facultyNamed = 0;
@@ -930,12 +993,9 @@ var SMRead = (function () {
       if (count.unreadable) need(p, 'Guest seats answer "' + a.seats + '" is not a number, so it was read as blank.');
       if (count.spouse) linkSpouse(p);
       if (count.other) {
-        need(p, 'Chose "Other" for guests' + (a.other ? ' and wrote: "' + a.other + '"' : '') + '. ' + (awayNote(a.other)
-          ? 'If they are not coming to this dinner, add them to Not attending.'
-          : 'No guest seat was held. To hold seats, change the guest answer in their Faculty row to a number (for example 3) and Sort again.'));
+        need(p, 'Chose "Other" for guests' + (a.other ? ' and wrote: "' + a.other + '"' : '') + '. ' +
+          'No guest seat was held. To hold seats, change the guest answer in their Faculty row to a number (for example 3) and Sort again.');
       }
-      // The colleagues question is required, so some people use it to say they won't be there.
-      if (awayNote(a.colleagues)) need(p, 'Wrote "' + awayNote(a.colleagues) + '" in the colleagues question. If they are not coming to this dinner, add them to Not attending.');
       p.guestSeats = guestSeatCount(p, q4, count.seats, facultyNamed);
       colleagueAnswer(a.colleagues).forEach(function (typed) {
         var m = findColleague(typed, p, true);
@@ -1046,14 +1106,17 @@ var SMRead = (function () {
   // ---------- The whole workbook ----------
 
   // Reads every tab Sort and Check again need. tabs maps a tab name to its values (or null).
-  function readWorkbook(tabs) {
-    var needs = [];
+  // o.seatAnyway lists the faculty (by email) to seat at this meal even though they wrote that
+  // they won't be there (People's "Seat them anyway", kept with the meal in SM Meals).
+  function readWorkbook(tabs, o) {
+    var needs = [], seatAnyway = {};
+    ((o && o.seatAnyway) || []).forEach(function (id) { seatAnyway[norm(id)] = true; });
     var ev = readEvent(tabs['Event']);
     var tables = readTables(tabs['Tables'], ev);
     var rules = readRules(tabs['Rules'], ev);
     var st = readStudents(tabs['Students'], ev, needs);
     if (!tabs['Faculty'] || tabs['Faculty'].length < 2) ev.warnings.push('The Faculty tab is missing or empty, so only Faculty list people are known' + (ev.facultyNoAnswer === 'Seat' ? '.' : ' and none is seated.'));
-    var fac = readFaculty(tabs['Faculty'], tabs['Faculty list'], ev, needs);
+    var fac = readFaculty(tabs['Faculty'], tabs['Faculty list'], ev, needs, seatAnyway);
     var model = {
       event: ev, warnings: ev.warnings, needs: needs, tables: tables, rules: rules,
       students: st.students, forms: st.forms, season: st.season, has: st.has, studentHeaders: st.headers,
@@ -1074,6 +1137,6 @@ var SMRead = (function () {
     setupDefaults: setupDefaults, readEvent: readEvent, readTables: readTables, readRules: readRules, ruleId: ruleId,
     readStudents: readStudents, readFaculty: readFaculty, readNotAttending: readNotAttending, readLocks: readLocks, forMeal: forMeal,
     readSeatingHistory: readSeatingHistory, readWaiterHistory: readWaiterHistory, readPastEvent: readPastEvent,
-    readSeating: readSeating, readWorkbook: readWorkbook, roleOf: roleOf
+    readSeating: readSeating, readWorkbook: readWorkbook, roleOf: roleOf, awayNote: awayNote, plural: plural
   };
 }());

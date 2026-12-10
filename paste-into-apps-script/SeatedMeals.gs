@@ -147,7 +147,12 @@ var SMRead = (function () {
   function norm(v) { return text(v).replace(/[‘’]/g, "'").replace(/\s+/g, ' ').toLowerCase(); }
   function isDate(v) { return Object.prototype.toString.call(v) === '[object Date]'; }
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
-  function validDay(y, m, d) { return m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900; }
+  // A real day of the calendar: February 30 and April 31 are not, and February 29 only in a leap year.
+  function validDay(y, m, d) {
+    if (y < 1900 || m < 1 || m > 12 || d < 1) return false;
+    var days = [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return d <= days[m - 1];
+  }
   // A date cell or a typed date (2026-12-15 or 12/15/2026) as YYYY-MM-DD, or '' if it can't be read.
   function dateKey(v) {
     if (isDate(v)) return isNaN(v.getTime()) ? '' : v.getFullYear() + '-' + pad2(v.getMonth() + 1) + '-' + pad2(v.getDate());
@@ -166,7 +171,9 @@ var SMRead = (function () {
   function yes(v) { return /^y/.test(norm(v)); }
   function wholeNumber(v) { var s = text(v); return /^-?\d+$/.test(s) ? parseInt(s, 10) : NaN; }
   function sortText(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
-  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+  // "1 table", "2 tables": a count with its word. many is the word for more than one when it isn't
+  // word + s ("1 person", "3 people").
+  function plural(n, word, many) { return n + ' ' + (n === 1 ? word : many || word + 's'); }
   // Splits a list of names typed into one answer: commas, semicolons, "and", "&", "+" and line breaks.
   function splitNames(v) {
     return text(v).split(/\s*(?:,|;|&|\+|\r?\n|\band\b)\s*/i).map(text).filter(function (s) { return s !== ''; });
@@ -250,9 +257,29 @@ var SMRead = (function () {
   // anyone!", "I don't really have a preference", "happy to sit with most faculty").
   var ANYONE = /\b(anyone|anybody|any one|everyone|everybody|whoever|most (faculty|people|colleagues|folks)|no (real |strong |particular )?preferences?|(dont|do not|doesnt|does not|really dont) (really )?(have (a|any) preferences?|mind|care|matter))\b/;
   // An answer that says the person won't be at the dinner ("will not be attending dinner.", "I
-  // will be on paternity leave this week", "I will not be on campus").
-  var AWAY = /\b((will )?not (be )?(attending|coming|there|here|on campus|able to (come|attend|make it))|wont be (there|attending|coming|on campus|here)|on (paternity |maternity |medical |family )?leave|cant (make it|attend|come)|away (that|this) (week|day|night))\b/;
-  function awayNote(v) { return text(v) !== '' && AWAY.test(answerKey(v)) ? text(v) : ''; }
+  // will be on paternity leave this week", "I will not be on campus", "N/A, I will be on my
+  // honeymoon", "Traveling that week, sorry"). Eating early for a Festival Chorus rehearsal is
+  // not one: the chorus has its own question.
+  var AWAY = new RegExp('\\b(' + [
+    '(will )?not (be )?(attending|coming|there|here|on campus|able to (come|attend|make it))',
+    'wont be (there|attending|coming|on campus|here|around)',
+    'on (paternity |maternity |medical |family |parental )?leave', '(paternity|maternity|parental) leave', 'sabbatical',
+    'cant (make it|attend|come)',
+    'away (that|this) (week|day|night|weekend)',
+    '(will|ill|im going to|going to) be away',
+    'honeymoon', 'vacation', 'travell?ing',
+    'out of (town|(the )?country)',
+    '(will|ill|going to|gonna) miss (it|this( dinner| meal| one| event)?|the (dinner|meal|event)|candle ?light)',
+    'missing (it|this( dinner| meal| one| event)?|the (dinner|meal|event)|candle ?light)'
+  ].join('|') + ')\\b');
+  // Words that look like those but don't say the person is away: guests coming from out of town,
+  // a spouse who is the one traveling, someone back from a leave or a trip, and "not missing it".
+  // They are taken out before AWAY is tried.
+  var NOT_AWAY = new RegExp('\\b(from out of (town|(the )?country)|out of (town|(the )?country) (guests?|visitors?|family|relatives|friends?|parents|grandparents)|' +
+    '(back|returning|returned|home) from (my |a |the |our )?(paternity |maternity |medical |family |parental )?(leave|sabbatical|vacation|honeymoon|travels?|travell?ing|trip)|' +
+    '(not|never|wouldnt dream of|wouldnt think of) (be )?missing|' +
+    '(he|she|they|spouse|husband|wife|partner|kids|children|son|daughter|family|parents)( is| s| are| will be| ll be| will| re)? (away|travell?ing|on vacation|out of (town|(the )?country)))\\b', 'g');
+  function awayNote(v) { return text(v) !== '' && AWAY.test(answerKey(v).replace(NOT_AWAY, ' ')) ? text(v) : ''; }
   // The colleagues answer as names. Names may be split by commas, "and", new lines, or periods
   // ("Avery Testwood. Blake Samplefield.Casey Mockstone"); a period after a title or an initial
   // ("Dr. Testwood", "J. Testwood", "St. Laurent") does not split, and a title is dropped.
@@ -742,8 +769,16 @@ var SMRead = (function () {
   // Faculty come from the form responses (Faculty) and the optional Faculty list, joined by email.
   // Returns every known adult with: attending, guests, household links, colleague requests, New or
   // Mentor, and their group from the Faculty list. Problems go to needs.
-  function readFaculty(formValues, listValues, ev, needs) {
+  //
+  // The form is for the whole year, so some people answer Yes and then write in the colleagues or
+  // Other box that they won't be at this dinner ("on paternity leave", "not on campus"). They are
+  // left out of this meal (away is what they wrote), unless someone chose "Seat them anyway" on
+  // People: seatAnyway is { id: true } for those people, kept with the meal in SM Meals. A note
+  // in an earlier answer counts too, when a later answer doesn't say it again: a second answer is
+  // usually about something else (a guest, a colleague), so the note isn't lost.
+  function readFaculty(formValues, listValues, ev, needs, seatAnyway) {
     var adults = [], byId = {};
+    seatAnyway = seatAnyway || {};
     function need(p, problem) { needs.push({ section: 'Data problems', name: p.name, email: p.email, problem: problem }); }
     // The name shown everywhere, split into first and last name for sorting and matching.
     function setName(p, name) {
@@ -763,16 +798,35 @@ var SMRead = (function () {
     // name still matches. The saved match keys are dropped so they include the typed name.
     function useAnswer(p, a) {
       if (a.name && (!p.onList || !p.name)) setName(p, a.name);
-      else if (a.name && nameKey(a.name) !== nameKey(p.name)) p.otherNames.push(splitFacultyName(a.name));
+      else if (a.name && nameKey(a.name) !== nameKey(p.name) && !p.otherNames.some(function (o) { return nameKey(o.first + ' ' + o.last) === nameKey(splitFacultyName(a.name).first + ' ' + splitFacultyName(a.name).last); })) p.otherNames.push(splitFacultyName(a.name));
       p.matchKeys = null;
       p.answered = true;
       p.answer = a;
       p.chorus = yes(a.chorus);
       // In the Festival Chorus: they eat early, so they have no seat unless Event says to seat them.
       p.attending = !/^n/.test(norm(a.attend)) && !(p.chorus && ev.chorus !== 'Seat');
+      // Wrote that they won't be at this dinner, in this answer or an earlier one: left out,
+      // unless someone said to seat them anyway. awayFrom is the earlier answer it came from.
+      p.away = ''; p.awayFrom = null;
+      if (p.attending) {
+        p.away = awayOf(a);
+        if (!p.away) {
+          var earlier = (a.earlier || []).filter(awayOf).sort(function (x, y) { return y.time - x.time || y.row - x.row; })[0];
+          if (earlier) { p.away = awayOf(earlier); p.awayFrom = { row: earlier.row, date: earlier.date }; }
+        }
+      }
+      p.seatedAnyway = !!(p.away && seatAnyway[p.id]);
+      if (p.away && !p.seatedAnyway) p.attending = false;
       var n = norm(a.newText);
       p.isNew = /^i(\W?m| am) new/.test(n);
       p.isMentor = !p.isNew && (n.indexOf('glad') >= 0 || n.indexOf('pair me with a new') >= 0);
+    }
+    function awayOf(a) { return awayNote(a.colleagues) || awayNote(a.other); }
+    // The later of two answers from one person, which keeps the other (and what it kept) as earlier.
+    function later(a, b) {
+      var keep = !(a.time < b.time) ? a : b, drop = keep === a ? b : a;
+      keep.earlier = (keep.earlier || []).concat([drop], drop.earlier || []);
+      return keep;
     }
     var hasList = !!(listValues && listValues.length > 1), answers = [];
     if (hasList) {
@@ -789,12 +843,13 @@ var SMRead = (function () {
       dataRows(formValues).forEach(function (r) {
         var a = { row: r.row, email: cellText(r, idx.Email), name: cellText(r, idx.Name), attend: cellText(r, idx.Attend), chorus: cellText(r, idx.Chorus),
           guests: cellText(r, idx.Guests), seats: cellText(r, idx['Guest seats']), other: cellText(r, idx['Other needs']),
-          colleagues: cellText(r, idx.Colleagues), newText: cellText(r, idx.New), time: idx.Timestamp >= 0 ? timeValue(r.cells[idx.Timestamp]) : NaN };
+          colleagues: cellText(r, idx.Colleagues), newText: cellText(r, idx.New), time: idx.Timestamp >= 0 ? timeValue(r.cells[idx.Timestamp]) : NaN,
+          date: idx.Timestamp >= 0 ? dateKey(r.cells[idx.Timestamp]) : '' };
         var key = a.email ? a.email.toLowerCase() : 'faculty-row:' + r.row, before = latest[key];
         if (before) {
-          var later = !(a.time < before.time) ? a : before, earlier = later === a ? before : a;
-          needs.push({ section: 'Data problems', name: (byId[key] && byId[key].name) || later.name, email: later.email, problem: 'Answered the faculty form twice (rows ' + earlier.row + ' and ' + later.row + '). Used the later answer, row ' + later.row + '.' });
-          latest[key] = later;
+          var kept = later(a, before), dropped = kept === a ? before : a;
+          needs.push({ section: 'Data problems', name: (byId[key] && byId[key].name) || kept.name, email: kept.email, problem: 'Answered the faculty form twice (rows ' + dropped.row + ' and ' + kept.row + '). Used the later answer, row ' + kept.row + '.' });
+          latest[key] = kept;
         } else latest[key] = a;
       });
       Object.keys(latest).forEach(function (k) { answers.push(latest[k]); });
@@ -817,21 +872,24 @@ var SMRead = (function () {
         if (!p) {
           p = person(a.email, a.name, a.row);
           useAnswer(p, a);
+          // Someone left out (they wrote they're away, say) is not "seated anyway".
           need(p, m.ambiguous.length
-            ? 'Answered the faculty form with ' + (a.email ? 'an email that is not on Faculty list' : 'no email') + ', and the name matches more than one person there (' + m.ambiguous.map(function (x) { return x.name; }).join(', ') + '). Seated as typed. If they are one of these, fix the email in their Faculty row.'
-            : 'Answered the faculty form but is not on Faculty list. Seated anyway.');
+            ? 'Answered the faculty form with ' + (a.email ? 'an email that is not on Faculty list' : 'no email') + ', and the name matches more than one person there (' + m.ambiguous.map(function (x) { return x.name; }).join(', ') + ').' + (p.attending ? ' Seated as typed.' : '') + ' If they are one of these, fix the email in their Faculty row.'
+            : 'Answered the faculty form but is not on Faculty list.' + (p.attending ? ' Seated anyway.' : ''));
           return;
         }
         if (p.answered) {
-          var keep = !(a.time < p.answer.time) ? a : p.answer, drop = keep === a ? p.answer : a;
+          var keep = later(a, p.answer);
           need(p, 'Answered the faculty form twice (rows ' + Math.min(a.row, p.answer.row) + ' and ' + Math.max(a.row, p.answer.row) + '), once with ' + typedEmail(a) + '. Used the later answer, row ' + keep.row + '.');
-          if (drop === a) return;
+          // The earlier one may say they won't be at this dinner, so the kept answer is read again.
+          useAnswer(p, keep);
+          return;
         } else {
           need(p, 'Faculty row ' + a.row + ' has ' + typedEmail(a) + '. Matched to ' + p.name + ' by name, so their list email is used.');
         }
         useAnswer(p, a);
       });
-      var singers = adults.filter(function (x) { return x.answered && x.chorus && !x.attending && !/^n/.test(norm(x.answer.attend)); }).length;
+      var singers = adults.filter(function (x) { return x.answered && x.chorus && !x.attending && !x.away && !/^n/.test(norm(x.answer.attend)); }).length;
       if (singers) ev.warnings.push('Faculty: ' + singers + ' in the Festival Chorus, so not seated. To seat them at another dinner, set "Festival Chorus" in Event to Seat.');
     }
 
@@ -869,7 +927,8 @@ var SMRead = (function () {
     // coming with p, so is seated with them.
     function linkPartner(p, q) {
       if (q.answered && !q.attending) {
-        need(p, p.name + ' named ' + q.name + ' as joining, but ' + q.name + (q.chorus && !/^n/.test(norm(q.answer.attend)) ? ' is in the Festival Chorus' : ' answered No') + ', so ' + q.name + ' is not seated.');
+        var why = q.away ? ' wrote they won\'t be at this dinner' : q.chorus && !/^n/.test(norm(q.answer.attend)) ? ' is in the Festival Chorus' : ' answered No';
+        need(p, p.name + ' named ' + q.name + ' as joining, but ' + q.name + why + ', so ' + q.name + ' is not seated.');
         return;
       }
       if (!q.answered && !q.joinedBy) {
@@ -918,8 +977,12 @@ var SMRead = (function () {
 
     adults.forEach(function (p) {
       // Someone singing who also asked for guest seats: their family has no host at a table.
-      if (p.answered && p.chorus && !p.attending && seatsAnswer(p.answer.seats).seats > 0) {
+      if (p.answered && p.chorus && !p.attending && !p.away && seatsAnswer(p.answer.seats).seats > 0) {
         need(p, 'Is in the Festival Chorus, so not seated, but asked for ' + plural(seatsAnswer(p.answer.seats).seats, 'guest seat') + '. No seat is held for their family. Ask them what their family will do.');
+      }
+      if (p.answered && p.away && !p.seatedAnyway) {
+        need(p, 'Left out: wrote "' + p.away.replace(/[\s.!,;:]+$/, '') + '"' + (p.awayFrom ? ' in an earlier answer (row ' + p.awayFrom.row + (p.awayFrom.date ? ', ' + p.awayFrom.date : '') + ')' : '') +
+          '. If that\'s wrong, seat them from People.');
       }
       if (!p.answered || !p.attending) return;
       var a = p.answer, q4 = guestAnswer(a.guests), facultyNamed = 0;
@@ -933,12 +996,9 @@ var SMRead = (function () {
       if (count.unreadable) need(p, 'Guest seats answer "' + a.seats + '" is not a number, so it was read as blank.');
       if (count.spouse) linkSpouse(p);
       if (count.other) {
-        need(p, 'Chose "Other" for guests' + (a.other ? ' and wrote: "' + a.other + '"' : '') + '. ' + (awayNote(a.other)
-          ? 'If they are not coming to this dinner, add them to Not attending.'
-          : 'No guest seat was held. To hold seats, change the guest answer in their Faculty row to a number (for example 3) and Sort again.'));
+        need(p, 'Chose "Other" for guests' + (a.other ? ' and wrote: "' + a.other + '"' : '') + '. ' +
+          'No guest seat was held. To hold seats, change the guest answer in their Faculty row to a number (for example 3) and Sort again.');
       }
-      // The colleagues question is required, so some people use it to say they won't be there.
-      if (awayNote(a.colleagues)) need(p, 'Wrote "' + awayNote(a.colleagues) + '" in the colleagues question. If they are not coming to this dinner, add them to Not attending.');
       p.guestSeats = guestSeatCount(p, q4, count.seats, facultyNamed);
       colleagueAnswer(a.colleagues).forEach(function (typed) {
         var m = findColleague(typed, p, true);
@@ -1049,14 +1109,17 @@ var SMRead = (function () {
   // ---------- The whole workbook ----------
 
   // Reads every tab Sort and Check again need. tabs maps a tab name to its values (or null).
-  function readWorkbook(tabs) {
-    var needs = [];
+  // o.seatAnyway lists the faculty (by email) to seat at this meal even though they wrote that
+  // they won't be there (People's "Seat them anyway", kept with the meal in SM Meals).
+  function readWorkbook(tabs, o) {
+    var needs = [], seatAnyway = {};
+    ((o && o.seatAnyway) || []).forEach(function (id) { seatAnyway[norm(id)] = true; });
     var ev = readEvent(tabs['Event']);
     var tables = readTables(tabs['Tables'], ev);
     var rules = readRules(tabs['Rules'], ev);
     var st = readStudents(tabs['Students'], ev, needs);
     if (!tabs['Faculty'] || tabs['Faculty'].length < 2) ev.warnings.push('The Faculty tab is missing or empty, so only Faculty list people are known' + (ev.facultyNoAnswer === 'Seat' ? '.' : ' and none is seated.'));
-    var fac = readFaculty(tabs['Faculty'], tabs['Faculty list'], ev, needs);
+    var fac = readFaculty(tabs['Faculty'], tabs['Faculty list'], ev, needs, seatAnyway);
     var model = {
       event: ev, warnings: ev.warnings, needs: needs, tables: tables, rules: rules,
       students: st.students, forms: st.forms, season: st.season, has: st.has, studentHeaders: st.headers,
@@ -1077,7 +1140,7 @@ var SMRead = (function () {
     setupDefaults: setupDefaults, readEvent: readEvent, readTables: readTables, readRules: readRules, ruleId: ruleId,
     readStudents: readStudents, readFaculty: readFaculty, readNotAttending: readNotAttending, readLocks: readLocks, forMeal: forMeal,
     readSeatingHistory: readSeatingHistory, readWaiterHistory: readWaiterHistory, readPastEvent: readPastEvent,
-    readSeating: readSeating, readWorkbook: readWorkbook, roleOf: roleOf
+    readSeating: readSeating, readWorkbook: readWorkbook, roleOf: roleOf, awayNote: awayNote, plural: plural
   };
 }());
 
@@ -1240,7 +1303,7 @@ var SMSeat = (function () {
   function cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
   function byKey(a, b) { return a.key - b.key || cmp(a.id, b.id); }
   function sum(list, f) { var n = 0; list.forEach(function (x) { n += f(x); }); return n; }
-  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+  function plural(n, word, many) { return SMRead.plural(n, word, many); }
   function names(list) { return list.map(function (p) { return p.name; }).join(', '); }
 
   // ---------- Step 1: who's coming, and everything Sort and Check need to know ----------
@@ -1984,7 +2047,7 @@ var SMSeat = (function () {
     function tablesOf(part) { return part.pieces.map(function (p) { return p.num; }).filter(function (n, i, all) { return all.indexOf(n) === i; }).sort(function (a, b) { return a - b; }); }
     plan.problems.forEach(function (part) {
       var name = label + ' "' + part.g.label + '"', nums = and(tablesOf(part));
-      if (part.how === 'split') ctx.notes.push(name + ' (' + part.g.size + ' people) is split over tables ' + nums + ': keeping it at one table would leave the tables more than ' + (plan.hi - plan.lo) + (plan.hi - plan.lo === 1 ? ' person' : ' people') + ' apart.');
+      if (part.how === 'split') ctx.notes.push(name + ' (' + plural(part.g.size, 'person', 'people') + ') is split over tables ' + nums + ': keeping it at one table would leave the tables more than ' + plural(plan.hi - plan.lo, 'person', 'people') + ' apart.');
       else if (part.how === 'rows') ctx.notes.push(name + ' could not fit at neighboring tables in one row, so it is split across rows (tables ' + nums + ').');
       else ctx.notes.push(name + ' is at tables ' + nums + ': there were not enough seats to keep every table within two people of the others.');
     });
@@ -2157,7 +2220,7 @@ var SMSeat = (function () {
     var adultsComing = ctx.adults.length;
     ctx.tables.forEach(function (tb) {
       var t = board.t[tb.num];
-      if (t.used > t.seats) bad.over.push('Table ' + tb.num + ': ' + t.used + ' people for ' + t.seats + ' seats.');
+      if (t.used > t.seats) bad.over.push('Table ' + tb.num + ': ' + plural(t.used, 'person', 'people') + ' for ' + plural(t.seats, 'seat') + '.');
       if (t.used > 0 && t.adults === 0) bad.adult.push('Table ' + tb.num);
     });
     // Households and guests sit with their faculty member.
@@ -2194,12 +2257,12 @@ var SMSeat = (function () {
     hard('Everyone sits at a table in use', bad.inUse, 'All rows are at tables marked In use.');
     hard('No table holds more people than its Seats', bad.over, 'Every table is within its Seats.');
     if (adultsComing >= ctx.tables.length) hard('Every table has at least one adult', bad.adult.map(function (t) { return t + ' has no faculty.'; }), 'Every table has faculty.');
-    else row('Every table has at least one adult', bad.adult.length ? 'Warning' : 'Pass', bad.adult.length ? 'Only ' + adultsComing + ' faculty for ' + ctx.tables.length + ' tables. No faculty at: ' + bad.adult.join(', ') + '.' : 'Every table has faculty.');
+    else row('Every table has at least one adult', bad.adult.length ? 'Warning' : 'Pass', bad.adult.length ? 'Only ' + adultsComing + ' faculty for ' + plural(ctx.tables.length, 'table') + '. No faculty at: ' + bad.adult.join(', ') + '.' : 'Every table has faculty.');
     hard('Households and guests sit with their faculty member', bad.household, 'Every household and guest is at their faculty member\'s table.');
     if (ctx.ev.familyOwnTable) {
       var familyUnits = ctx.units.filter(function (u) { return u.family; }).length;
       row('Faculty bringing family are the only faculty at their table', familyIssues.length ? 'Warning' : 'Pass', familyIssues.length
-        ? familyIssues.join('; ') + '.' + (familyUnits > ctx.tables.length ? ' There are ' + familyUnits + ' of them for ' + ctx.tables.length + ' tables.' : '') + ' To let them share on purpose, set "Faculty bringing family" in Event to Shared.'
+        ? familyIssues.join('; ') + '.' + (familyUnits > ctx.tables.length ? ' There are ' + familyUnits + ' of them for ' + plural(ctx.tables.length, 'table') + '.' : '') + ' To let them share on purpose, set "Faculty bringing family" in Event to Shared.'
         : familyUnits ? plural(familyUnits, 'household') + ' bringing family, each the only faculty at their table.' : 'Nobody is bringing family.');
     }
     hard('Locked seats are honored', bad.locks, Object.keys(ctx.lockTargets || {}).length ? 'Every locked seat is honored.' : 'No locked seats.');
@@ -2207,7 +2270,7 @@ var SMSeat = (function () {
     bad.adult.forEach(function (t) { needs.push({ section: 'Tables without an adult', name: t, email: '', problem: 'No faculty at this table. Move a faculty member here in SM Seating, or add one to Locked seats and Sort again.' }); });
 
     var totals = ctx.tables.map(function (tb) { return board.t[tb.num].used; }), most = Math.max.apply(null, totals), least = Math.min.apply(null, totals);
-    row('Tables evenly filled (within one person)', most - least > 1 ? 'Warning' : 'Pass', most - least > 1 ? 'Most: ' + most + ' people; least: ' + least + '. ' + (most - least === 2 && ctx.evenReason ? ctx.evenReason : ctx.ev.sort === 'Together' ? 'The Together sort keeps groups whole first.' : 'Locks, seats or hand edits make it uneven.') : 'Every table has ' + least + (most > least ? ' or ' + most : '') + ' people.');
+    row('Tables evenly filled (within one person)', most - least > 1 ? 'Warning' : 'Pass', most - least > 1 ? 'Most: ' + plural(most, 'person', 'people') + '; least: ' + least + '. ' + (most - least === 2 && ctx.evenReason ? ctx.evenReason : ctx.ev.sort === 'Together' ? 'The Together sort keeps groups whole first.' : 'Locks, seats or hand edits make it uneven.') : 'Every table has ' + (most > least ? least + ' or ' + plural(most, 'person', 'people') : plural(least, 'person', 'people')) + '.');
 
     // The rules, in rank order.
     var rulesNotMet = 0, byTable = {};
@@ -2236,7 +2299,7 @@ var SMSeat = (function () {
     var most2 = 0;
     rows.forEach(function (r) { if (r.person && r.person.kind === 'Student') most2 = Math.max(most2, (ctx.waiting.countById[r.person.id] || 0) + (SMRead.roleOf(r.role) ? 1 : 0)); });
     row('Waiters at this event, by form', 'Pass', forms.filter(function (f) { return students[f]; }).map(function (f) { return f + ': ' + plural(thisEvent[f].w, 'waiter') + ', ' + plural(thisEvent[f].a, 'assistant'); }).join('; ') + '.');
-    row('Waiting this school year, by form (this event included)', 'Pass', forms.filter(function (f) { return students[f]; }).map(function (f) { return f + ': ' + plural(year[f] || 0, 'time') + ', ' + (waitedYear[f] || 0) + ' of ' + students[f] + ' students'; }).join('; ') +
+    row('Waiting this school year, by form (this event included)', 'Pass', forms.filter(function (f) { return students[f]; }).map(function (f) { return f + ': ' + plural(year[f] || 0, 'time') + ', ' + (waitedYear[f] || 0) + ' of ' + plural(students[f], 'student'); }).join('; ') +
       '. Most times one student has waited since ' + ctx.waiting.since + ': ' + most2 + '.');
     var noWaiter = [];
     ctx.tables.forEach(function (tb) {
@@ -2267,7 +2330,7 @@ var SMSeat = (function () {
     ctx.tables.forEach(function (tb) {
       var t = board.t[tb.num], people = byTable[tb.num] || [];
       if (rule.id === 'forms') { var d = distinctForms(t); if (t.students > 0 && d < v) out.push('Table ' + tb.num + ': ' + plural(d, 'form')); }
-      else if (rule.id === 'perForm') Object.keys(t.form).forEach(function (f) { if (t.form[f] > v) out.push('Table ' + tb.num + ': ' + t.form[f] + ' ' + f + ' students'); });
+      else if (rule.id === 'perForm') Object.keys(t.form).forEach(function (f) { if (t.form[f] > v) out.push('Table ' + tb.num + ': ' + t.form[f] + ' ' + f + (t.form[f] === 1 ? ' student' : ' students')); });
       else if (rule.id === 'tablemates') {
         var byLast = {};
         people.forEach(function (p) { if (p.lastTable !== null && p.lastTable !== undefined && p.pairsAs !== false) (byLast[p.lastTable] = byLast[p.lastTable] || []).push(p); });
@@ -2478,24 +2541,24 @@ var SMOutput = (function () {
   }
 
   function extras(model) {
-    var lines = ['Students: used ' + model.season.label + (model.season.setAside ? '; set aside ' + model.season.setAside + ' rows from other seasons.' : '.')];
+    var lines = ['Students: used ' + model.season.label + (model.season.setAside ? '; set aside ' + plural(model.season.setAside, 'row') + ' from other seasons.' : '.')];
     model.warnings.forEach(function (w) { lines.push(w); });
     return '\n\n' + lines.join('\n');
   }
   function sortMessage(model, result) {
     var c = counts(result), chk = result.check;
-    return 'Seated ' + c.students + ' students and ' + c.faculty + ' faculty at ' + result.ctx.tables.length + ' tables. ' +
-      chk.rulesNotMet + ' rules not fully met. Read SM Check, then SM Needs you. When it looks right, share the four shared tabs.' +
-      (chk.failures ? '\n\n' + chk.failures + ' hard limits failed: see the Fail rows in SM Check.' : '') + extras(model);
+    return 'Seated ' + plural(c.students, 'student') + ' and ' + c.faculty + ' faculty at ' + plural(result.ctx.tables.length, 'table') + '. ' +
+      plural(chk.rulesNotMet, 'rule') + ' not fully met. Read SM Check, then SM Needs you. When it looks right, share the four shared tabs.' +
+      (chk.failures ? '\n\n' + (chk.failures === 1 ? '1 hard limit' : chk.failures + ' hard limits') + ' failed: see the Fail rows in SM Check.' : '') + extras(model);
   }
   function checkMessage(result) {
-    return 'Checked: ' + result.check.failures + ' failures, ' + result.check.warnings + ' warnings. Read SM Check.';
+    return 'Checked: ' + plural(result.check.failures, 'failure') + ', ' + plural(result.check.warnings, 'warning') + '. Read SM Check.';
   }
-  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+  function plural(n, word, many) { return SMRead.plural(n, word, many); }
   // The finish message for Add a past event to history. Rows that matched nobody are counted on
   // their own, because people who graduated or left are expected there.
   function pastEventMessage(res, total, name, date) {
-    var lines = ['Matched ' + res.matched.length + ' of ' + total + ' rows and added them to history as ' + name + ' on ' + date + '.'];
+    var lines = ['Matched ' + res.matched.length + ' of ' + plural(total, 'row') + ' and added them to history as ' + name + ' on ' + date + '.'];
     if (res.unmatched) {
       lines.push(plural(res.unmatched, 'row') + ' matched nobody (listed in SM Needs you). That is expected for people who graduated or left. ' +
         'For anyone still at the school, type their email into their Past event row and run this again (it asks before replacing).');
@@ -2841,37 +2904,26 @@ var SMPanel = (function () {
     return last;
   }
 
-  // Everything the dashboard shows. Never throws for a problem a person can fix: the settings are
-  // still returned, and the problem is listed in problems so the page can say what to do.
-  function state(tabs) {
-    var defaults = SMRead.setupDefaults(), problems = [];
+  // The forms, seniors first, from Students (or the usual four when Students can't be read yet).
+  // Only the student list is read here, not the whole workbook, so a save stays quick.
+  function formsFrom(tabs) {
+    try { return SMRead.readStudents(tabs['Students'], SMRead.readEvent(tabs['Event'] || SMRead.setupDefaults()['Event']), []).forms.slice(); } catch (e) { return SMRead.FORM_ORDER.slice(); }
+  }
+
+  // The page's settings as the tabs have them now: { ev, event, choices, rules, tables }. model
+  // is SMRead.readWorkbook's answer when there is one (it says which Students columns exist and
+  // the forms). With none, forms is the list to use (formsFrom when not given), and every
+  // Together choice is offered.
+  function settings(tabs, model, forms) {
+    var defaults = SMRead.setupDefaults();
     var ev = SMRead.readEvent(tabs['Event'] || defaults['Event']);
     var rules = SMRead.readRules(tabs['Rules'] || defaults['Rules'], ev);
-    var tables = SMRead.readTables(tabs['Tables'] || defaults['Tables'], ev);
-
-    var model = null, people = null, forms = SMRead.FORM_ORDER.slice(), columns = {};
-    try {
-      model = SMRead.readWorkbook(tabs);
-      forms = model.forms.slice();
+    var tables = SMRead.readTables(tabs['Tables'] || defaults['Tables'], ev), columns = {};
+    forms = model ? model.forms.slice() : (forms || formsFrom(tabs)).slice();
+    if (model) {
       var idx = SMRead.columnsOf('Students', tabs['Students'], model.event).idx;
       TOGETHER.forEach(function (t) { columns[t[1]] = idx[t[1]] >= 0; });
-      var ctx = SMSeat.prepare(model), guests = 0, seats = 0, byForm = {};
-      ctx.units.forEach(function (u) { guests += u.guests.length; });
-      ctx.tables.forEach(function (t) { seats += t.seats; });
-      forms.forEach(function (f) { byForm[f] = 0; });
-      ctx.students.forEach(function (s) { byForm[s.form] = (byForm[s.form] || 0) + 1; });
-      people = {
-        students: ctx.students.length, faculty: ctx.adults.length, guests: guests, total: ctx.students.length + ctx.adults.length + guests,
-        byForm: byForm, tablesSet: ctx.tables.length, seats: seats, season: model.season.label,
-        notAttending: model.notAttending.length, locked: model.locks.length,
-        chorus: model.adults.filter(function (a) { return a.chorus; }).length
-      };
-      model.warnings.forEach(function (w) { problems.push(w); });
-    } catch (e) {
-      ev.warnings.forEach(function (w) { problems.push(w); });
-      problems.push(e && e.message ? e.message : String(e));
     }
-
     function formChoice(list) {
       if (!list) return null;
       return forms.filter(function (f) { return list.indexOf(norm(f)) >= 0; });
@@ -2880,8 +2932,8 @@ var SMPanel = (function () {
     var chosen = TOGETHER.filter(function (t) { return norm(t[0]) === norm(ev.togetherBy) || (norm(ev.togetherBy) === 'boarding' && t[0] === 'Boarding or day'); })[0];
     var togetherBy = chosen ? chosen[0] : ev.togetherBy;
     if (together.indexOf(togetherBy) < 0) together.push(togetherBy);
-
     return {
+      ev: ev,
       event: {
         name: ev.name, date: ev.date, sort: ev.sort, togetherBy: togetherBy,
         seats: ev.seatsPerTable, adults: ev.adultsPerTable, waiters: ev.waitersPerTable, assistants: ev.assistantsPerTable,
@@ -2894,7 +2946,42 @@ var SMPanel = (function () {
         return { id: r.id, text: ruleDefault(r.id).text, on: r.on, value: r.value, hasValue: !!HAS_VALUE[r.id], onlyFor: ONLY_FOR[r.id] || '',
           needs: need || '', missing: !!(need && model && !columns[need]) };
       }),
-      tables: tables.map(function (t) { return { num: t.num, row: t.row, inUse: t.inUse, seats: t.seats }; }),
+      tables: tables.map(function (t) { return { num: t.num, row: t.row, inUse: t.inUse, seats: t.seats }; })
+    };
+  }
+
+  // Everything the dashboard shows. Never throws for a problem a person can fix: the settings are
+  // still returned, and the problem is listed in problems so the page can say what to do.
+  // o.model() and o.coming() give the model and who's coming (SMSeat.prepare) when the caller has
+  // them already (Main.gs builds them once per run); without o, they are worked out here.
+  function state(tabs, o) {
+    o = o || {};
+    var problems = [], model = null, people = null, stopped = null;
+    try {
+      model = o.model ? o.model() : SMRead.readWorkbook(tabs);
+      var ctx = o.coming ? o.coming() : SMSeat.prepare(model), guests = 0, seats = 0, byForm = {};
+      ctx.units.forEach(function (u) { guests += u.guests.length; });
+      ctx.tables.forEach(function (t) { seats += t.seats; });
+      model.forms.forEach(function (f) { byForm[f] = 0; });
+      ctx.students.forEach(function (s) { byForm[s.form] = (byForm[s.form] || 0) + 1; });
+      people = {
+        students: ctx.students.length, faculty: ctx.adults.length, guests: guests, total: ctx.students.length + ctx.adults.length + guests,
+        byForm: byForm, tablesSet: ctx.tables.length, seats: seats, season: model.season.label,
+        notAttending: model.notAttending.length, locked: SMMoves.keptCount(model.locks),
+        chorus: model.adults.filter(function (a) { return a.chorus; }).length
+      };
+      model.warnings.forEach(function (w) { problems.push(w); });
+    } catch (e) {
+      stopped = e && e.message ? e.message : String(e);
+    }
+    // Before the first Sort works out, the forms are the usual four (Students may be what stopped it).
+    var s = settings(tabs, model, SMRead.FORM_ORDER);
+    if (stopped !== null) {
+      problems = s.ev.warnings.slice();
+      problems.push(stopped);
+    }
+    return {
+      event: s.event, choices: s.choices, rules: s.rules, tables: s.tables,
       people: people, problems: problems, last: lastResult(tabs)
     };
   }
@@ -2915,7 +3002,7 @@ var SMPanel = (function () {
     function whole(v, min, label) {
       if (typeof v !== 'number' || isNaN(v) || Math.floor(v) !== v || v < min) out.push(label + ' has to be a whole number of at least ' + min + '.');
     }
-    if (!input || !input.event || !input.rules || !input.tables) return ['The dashboard sent nothing to save. Close it and open it again.'];
+    if (!input || !input.event || !Array.isArray(input.rules) || !Array.isArray(input.tables)) return ['The dashboard sent nothing to save. Close it and open it again.'];
     if (text(e.name) === '') out.push('Give the dinner a name.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(text(e.date)) || !SMRead.dateKey(text(e.date))) out.push('Pick the dinner\'s date.');
     if (e.sort !== 'Mixed' && e.sort !== 'Together') out.push('Pick how tables are built: mixed, or groups together.');
@@ -2924,15 +3011,22 @@ var SMPanel = (function () {
     whole(e.adults, 0, 'Faculty per table');
     whole(e.waiters, 0, 'Waiters per table');
     whole(e.assistants, 0, 'Assistants per table');
-    if (e.waiters > 0 && e.waiterForms && !e.waiterForms.length) out.push('Pick at least one form for waiters, or set waiters per table to 0.');
-    if (e.assistants > 0 && e.assistantForms && !e.assistantForms.length) out.push('Pick at least one form for assistants, or set assistants per table to 0.');
+    // Forms for waiters or assistants: null (every form) or a list of form names.
+    function formList(list, who) {
+      if (list === null || list === undefined) return true;
+      if (Array.isArray(list) && list.every(function (f) { return typeof f === 'string'; })) return true;
+      out.push('Pick the forms ' + who + ' come from again.');
+      return false;
+    }
+    if (formList(e.waiterForms, 'waiters') && e.waiters > 0 && e.waiterForms && !e.waiterForms.length) out.push('Pick at least one form for waiters, or set waiters per table to 0.');
+    if (formList(e.assistantForms, 'assistants') && e.assistants > 0 && e.assistantForms && !e.assistantForms.length) out.push('Pick at least one form for assistants, or set assistants per table to 0.');
     var seen = {};
     input.rules.forEach(function (r) {
-      if (!ruleDefault(r.id) || seen[r.id]) { out.push('The rules list has a rule the tool doesn\'t know, or one twice. Close the dashboard and open it again.'); return; }
+      if (!r || !ruleDefault(r.id) || seen[r.id]) { out.push('The rules list has a rule the tool doesn\'t know, or one twice. Close the dashboard and open it again.'); return; }
       seen[r.id] = true;
       if (HAS_VALUE[r.id]) whole(r.value, 1, '"' + ruleDefault(r.id).text + '"');
     });
-    if (!input.tables.some(function (t) { return t.inUse; })) out.push('Set at least one table for this dinner.');
+    if (!input.tables.some(function (t) { return t && t.inUse; })) out.push('Set at least one table for this dinner.');
     return out;
   }
 
@@ -3026,7 +3120,89 @@ var SMPanel = (function () {
     return n;
   }
 
-  return { TABS: TABS, state: state, edits: edits, editCount: editCount, lastResult: lastResult, problemsWith: problemsWith, user: user };
+  // ---------- Only what the person changed (Dec 10) ----------
+  //
+  // The page used to send every setting with every click, so a page opened before someone changed
+  // a setting in the spreadsheet put the old value back. Now it sends only what the person changed
+  // on the page, as { key: { was, now } }, plus the fingerprint of Event, Rules and Tables it was
+  // drawn from (state.loaded). Keys are flat: event.<name>, rule.<id>.on, rule.<id>.value,
+  // rules.order (the rule ids, most important first) and table.<number>. The page has its own copy
+  // of flat() in app.js; tests/settings.test.cjs checks the two agree.
+
+  var EVENT_KEYS = ['name', 'date', 'sort', 'togetherBy', 'seats', 'adults', 'waiters', 'assistants', 'waiterForms', 'assistantForms', 'seatNoAnswer', 'seatChorus', 'familyOwnTable'];
+
+  // A short fingerprint of the Event, Rules and Tables tabs: any change to them changes it.
+  function fingerprint(tabs) {
+    var all = JSON.stringify([tabs['Event'] || null, tabs['Rules'] || null, tabs['Tables'] || null]), h = 5381;
+    for (var i = 0; i < all.length; i++) h = ((h << 5) + h + all.charCodeAt(i)) | 0;
+    return 'f' + (h >>> 0).toString(16) + '-' + all.length;
+  }
+
+  // The settings ({ event, rules, tables }, as state() has them) as flat keys.
+  function flat(s) {
+    var out = {};
+    EVENT_KEYS.forEach(function (k) { out['event.' + k] = s.event[k] === undefined ? null : s.event[k]; });
+    s.rules.forEach(function (r) { out['rule.' + r.id + '.on'] = !!r.on; out['rule.' + r.id + '.value'] = r.value === undefined ? null : r.value; });
+    out['rules.order'] = s.rules.map(function (r) { return r.id; });
+    s.tables.forEach(function (t) { out['table.' + t.num] = !!t.inUse; });
+    return out;
+  }
+  // What changed between two settings: { key: { was, now } } (what the page sends).
+  function changes(before, after) {
+    var a = flat(before), b = flat(after), out = {};
+    Object.keys(b).forEach(function (k) { if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) out[k] = { was: a[k] === undefined ? null : a[k], now: b[k] }; });
+    return out;
+  }
+  // One setting's value, made comparable: a list of forms is a set, and every form is the same as
+  // All (null).
+  function comparable(key, v, forms) {
+    if (v === undefined) v = null;
+    if (/Forms$/.test(key) && Array.isArray(v)) {
+      var list = v.map(norm).sort();
+      return forms.every(function (f) { return list.indexOf(norm(f)) >= 0; }) ? null : list;
+    }
+    return v;
+  }
+  function sameValue(key, a, b, forms) { return JSON.stringify(comparable(key, a, forms)) === JSON.stringify(comparable(key, b, forms)); }
+
+  // Puts the page's changes on the settings as the tabs have them now. When the tabs changed since
+  // the page was drawn (loaded is not today's fingerprint), a change whose "was" is not what the
+  // tab says now is a conflict: someone changed that setting in the spreadsheet or another window.
+  // (Unless the tab already says what the person wants: then there is nothing to fight over.)
+  // Returns { problems, conflicts: [keys], settings } where settings is the whole set to save
+  // (SMPanel.edits' input). Settings the page didn't change keep the tabs' values.
+  function merge(tabs, sent, loaded) {
+    var current = settings(tabs), forms = current.choices.forms, now = flat(current), conflicts = [], problems = [];
+    var check = loaded !== fingerprint(tabs);
+    if (!sent || typeof sent !== 'object' || Array.isArray(sent)) return { problems: ['The dashboard sent something the script couldn\'t read. Reload the page.'], conflicts: [] };
+    Object.keys(sent).forEach(function (k) {
+      var c = sent[k];
+      if (!/^(event\.\w+|rule\.\w+\.(on|value)|rules\.order|table\.\d+)$/.test(k) || !c || typeof c !== 'object') {
+        if (problems.length === 0) problems.push('The dashboard sent a setting the script doesn\'t know. Reload the page.');
+        return;
+      }
+      // A key the tabs don't have (a table taken off the Tables tab, say) changed in the spreadsheet.
+      if (!Object.prototype.hasOwnProperty.call(now, k)) { conflicts.push(k); return; }
+      if (check && !sameValue(k, c.was, now[k], forms) && !sameValue(k, c.now, now[k], forms)) { conflicts.push(k); return; }
+      now[k] = c.now === undefined ? null : c.now;
+    });
+    if (problems.length || conflicts.length) return { problems: problems, conflicts: conflicts };
+
+    // Back to { event, rules, tables }. Forms that name every form are saved as All.
+    var event = {};
+    EVENT_KEYS.forEach(function (k) { event[k] = now['event.' + k]; });
+    ['waiterForms', 'assistantForms'].forEach(function (k) { if (Array.isArray(event[k]) && comparable(k, event[k], forms) === null) event[k] = null; });
+    var order = now['rules.order'], ids = current.rules.map(function (r) { return r.id; });
+    if (!Array.isArray(order) || order.length !== ids.length || ids.some(function (id) { return order.indexOf(id) < 0; })) {
+      return { problems: ['The rules list has a rule the tool doesn\'t know, or one twice. Close the dashboard and open it again.'], conflicts: [] };
+    }
+    var rules = order.map(function (id) { return { id: id, on: !!now['rule.' + id + '.on'], value: now['rule.' + id + '.value'] }; });
+    var tables = current.tables.map(function (t) { return { num: t.num, inUse: !!now['table.' + t.num] }; });
+    return { problems: [], conflicts: [], settings: { event: event, rules: rules, tables: tables } };
+  }
+
+  return { TABS: TABS, state: state, settings: settings, formsFrom: formsFrom, edits: edits, editCount: editCount, lastResult: lastResult, problemsWith: problemsWith, user: user,
+    EVENT_KEYS: EVENT_KEYS, fingerprint: fingerprint, flat: flat, changes: changes, merge: merge };
 }());
 
 // Generated from core/attendance.js by npm run bundle. Edit core/attendance.js, then rebuild.
@@ -3041,7 +3217,8 @@ var SMPanel = (function () {
  *   - rowsFor() turns people into rows for Not attending or Locked seats, under that tab's own
  *     headers, adding a Meal header when the tab doesn't have one yet.
  *   - summary() is what the People screen shows: who's coming by form and kind, who is set aside
- *     and why, the Not coming list for this meal, and the faculty answers.
+ *     and why, the Not coming list for this meal, the faculty who wrote they won't be at this
+ *     meal (left out unless someone seats them anyway), and the faculty answers.
  * Main.gs reads the tabs, calls these, and does the writing.
  */
 var SMAttendance = (function () {
@@ -3152,7 +3329,7 @@ var SMAttendance = (function () {
 
   // A row of Not attending for a person this meal (meal is the meal's name) or every meal ('').
   function notComingItem(person, why, meal) {
-    return { Email: person.email || '', Name: person.name, Why: text(why), Meal: text(meal) };
+    return { Email: person.email || '', Name: person.name, Why: typeof why === 'string' || typeof why === 'number' ? text(why) : '', Meal: text(meal) };
   }
 
   // ---------- The People screen ----------
@@ -3214,7 +3391,10 @@ var SMAttendance = (function () {
     // faculty member (or a Faculty list row) that a person has to look at.
     var adultIds = {};
     model.adults.forEach(function (a) { adultIds[a.id] = a; });
+    // Faculty who wrote they won't be here have a list of their own (away, below), so their
+    // "Left out" rows aren't repeated here.
     var items = ctx.needs.filter(function (n) {
+      if (/^Left out: wrote/.test(n.problem)) return false;
       return n.section === 'Data problems' && ((n.email && adultIds[n.email.toLowerCase()]) || /^(Faculty list row|Answered the faculty form|Colleague|Guest|Named|On Faculty list|Said|Question)/.test(n.problem));
     }).map(function (n) {
       var a = n.email ? adultIds[n.email.toLowerCase()] : null;
@@ -3222,10 +3402,19 @@ var SMAttendance = (function () {
       return { name: n.name, id: a ? a.id : '', problem: n.problem, fix: fix === 'notComing' && !(a && coming[a.id]) ? 'faculty' : fix };
     });
 
+    // Faculty who answered Yes for the year but wrote that they won't be at this meal (SMRead's
+    // awayNote), in their latest answer or an earlier one (earlier: the date of that answer, or
+    // true when it has none): left out unless someone chose "Seat them anyway" for this meal.
+    var away = model.adults.filter(function (a) { return a.away; }).map(function (a) {
+      return { id: a.id, name: a.name, note: a.away, seated: !!a.seatedAnyway, earlier: a.awayFrom ? a.awayFrom.date || true : false };
+    }).sort(function (a, b) { return SMRead.sortText(a.name, b.name); });
+
     return {
       coming: { students: ctx.students.length, faculty: ctx.adults.length, guests: guests, byForm: byForm, forms: forms },
-      setAside: { otherSeasons: otherSeasons, season: model.season.label, notComing: list.filter(function (r) { return r.found; }).length, chorus: ev.chorus === 'Seat' ? 0 : chorus, chorusSeated: ev.chorus === 'Seat' ? chorus : 0 },
+      setAside: { otherSeasons: otherSeasons, season: model.season.label, notComing: list.filter(function (r) { return r.found; }).length, chorus: ev.chorus === 'Seat' ? 0 : chorus, chorusSeated: ev.chorus === 'Seat' ? chorus : 0,
+        away: away.filter(function (a) { return !a.seated; }).length },
       notComing: list,
+      away: away,
       faculty: { answered: answered.length, newest: dayOf(newest), hasList: model.hasFacultyList, noAnswer: noAnswer, seatNoAnswer: ev.facultyNoAnswer === 'Seat', families: families, items: items },
       meal: ev.name
     };
@@ -3352,7 +3541,9 @@ var SMLists = (function () {
  * The main spreadsheet keeps one program-owned tab, SM Meals, with one row per seated meal: its
  * name and date, its status (Planning, Lists made, Saved), whether it is the meal in progress
  * (the one in the Event tab), its lists file, when it was saved to the year, "Same tables as"
- * for lunch rotations, and a snapshot of its settings (Event, Rules and Tables, as JSON).
+ * for lunch rotations, a snapshot of its settings (Event, Rules and Tables, as JSON), and the
+ * faculty to seat at this meal even though they wrote they won't be there ("Seat anyway", by
+ * email, from the People screen). A new meal starts with nobody in Seat anyway.
  *
  * This file has no Sheets calls. It reads SM Meals' values into meal objects and turns them back
  * into rows, takes and restores the settings snapshot, tells whether the seating changed since
@@ -3363,7 +3554,7 @@ var SMMeals = (function () {
 
   var text = SMRead.text, norm = SMRead.norm;
   var TAB = 'SM Meals';
-  var HEADERS = ['Meal', 'Date', 'Status', 'In progress', 'Lists file ID', 'Lists link', 'Lists made', 'Lists made by', 'Seating when lists made', 'Saved to year', 'Same tables as', 'Settings'];
+  var HEADERS = ['Meal', 'Date', 'Status', 'In progress', 'Lists file ID', 'Lists link', 'Lists made', 'Lists made by', 'Seating when lists made', 'Saved to year', 'Same tables as', 'Settings', 'Seat anyway'];
   var PLANNING = 'Planning', LISTS = 'Lists made', SAVED = 'Saved';
   var STATUSES = [PLANNING, LISTS, SAVED];
   // Rules that can't hold when everyone keeps last meal's table, so a "Same tables as" meal turns
@@ -3405,7 +3596,8 @@ var SMMeals = (function () {
         status: STATUSES.indexOf(status) >= 0 ? status : PLANNING, now: /^y/i.test(text(get(row, 'In progress'))),
         listsId: text(get(row, 'Lists file ID')), listsUrl: text(get(row, 'Lists link')), listsMade: timeText(get(row, 'Lists made')), listsBy: text(get(row, 'Lists made by')),
         seatingKey: text(get(row, 'Seating when lists made')), saved: timeText(get(row, 'Saved to year')),
-        sameTables: parseLabel(get(row, 'Same tables as')), settings: settings
+        sameTables: parseLabel(get(row, 'Same tables as')), settings: settings,
+        seatAnyway: text(get(row, 'Seat anyway')).split(/\s*,\s*/).filter(function (x) { return x !== ''; })
       });
     });
     return out;
@@ -3416,7 +3608,7 @@ var SMMeals = (function () {
     var list = meals.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
     return [HEADERS].concat(list.map(function (m) {
       return [m.name, m.date, m.status, m.now ? 'Yes' : '', m.listsId || '', m.listsUrl || '', m.listsMade || '', m.listsBy || '', m.seatingKey || '', m.saved || '',
-        m.sameTables ? label(m.sameTables.name, m.sameTables.date) : '', m.settings ? JSON.stringify(m.settings) : ''];
+        m.sameTables ? label(m.sameTables.name, m.sameTables.date) : '', m.settings ? JSON.stringify(m.settings) : '', (m.seatAnyway || []).join(', ')];
     }));
   }
 
@@ -3426,7 +3618,8 @@ var SMMeals = (function () {
   function current(meals, ev) {
     var found = meals.filter(function (m) { return m.now; })[0] || meals.filter(function (m) { return sameMeal(m, ev.name, ev.date) && m.status !== SAVED; })[0] ||
       meals.filter(function (m) { return sameMeal(m, ev.name, ev.date); })[0];
-    var m = found ? JSON.parse(JSON.stringify(found)) : { row: 0, name: ev.name, date: ev.date, status: PLANNING, listsId: '', listsUrl: '', listsMade: '', listsBy: '', seatingKey: '', saved: '', sameTables: null, settings: null };
+    var m = found ? JSON.parse(JSON.stringify(found)) : { row: 0, name: ev.name, date: ev.date, status: PLANNING, listsId: '', listsUrl: '', listsMade: '', listsBy: '', seatingKey: '', saved: '', sameTables: null, settings: null, seatAnyway: [] };
+    m.seatAnyway = m.seatAnyway || [];
     m.isNew = !found;
     m.was = found ? { name: found.name, date: found.date, row: found.row } : null;
     m.name = ev.name;
@@ -3486,7 +3679,7 @@ var SMMeals = (function () {
   function describe(snap) {
     if (!snap || !snap.event) return '';
     var e = snap.event, set = (snap.tables || []).filter(function (t) { return t.inUse; }).length;
-    return (e.sort === 'Together' ? 'Groups together by ' + String(e.togetherBy || '').toLowerCase() : 'Mixed forms') + ' · ' + set + ' tables · ' + e.seats + ' seats at each';
+    return (e.sort === 'Together' ? 'Groups together by ' + String(e.togetherBy || '').toLowerCase() : 'Mixed forms') + ' · ' + SMRead.plural(set, 'table') + ' · ' + SMRead.plural(e.seats, 'seat') + ' at each';
   }
 
   // ---------- Did the seating change after the lists were made? ----------
@@ -3557,7 +3750,7 @@ var SMMeals = (function () {
   // What's wrong with a New meal request, in plain words. input: { name, date, from, sameTables }
   // where from and sameTables are meal ids from the page ('' for the usual defaults or none).
   function newMealProblems(input, meals, ev, inHistory) {
-    var out = [], name = text(input.name), date = text(input.date);
+    var out = [], name = typeof input.name === 'string' ? text(input.name) : '', date = typeof input.date === 'string' ? text(input.date) : '';
     inHistory = inHistory || {};
     if (!name) out.push('Give the new meal a name.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !SMRead.dateKey(date)) out.push('Pick the new meal\'s date.');
@@ -3585,6 +3778,7 @@ var SMMeals = (function () {
   // sat at that meal and is coming now gets a lock to that table, in memory only (Locked seats
   // is not changed), and the rules against repeat tables are turned off for this meal. Waiters
   // are picked again by Sort as usual. A row in Locked seats still wins. Returns how many locks.
+  // These locks say sameTables: true, so "kept in place" counts only the Locked seats rows.
   function applySameTables(model, from) {
     var past = model.seatingHistory.filter(function (r) { return norm(r.event) === norm(from.name) && r.date === from.date && !isNaN(r.table); });
     if (!past.length) return 0;
@@ -3597,7 +3791,7 @@ var SMMeals = (function () {
     past.forEach(function (r) {
       if (!r.id || !coming[r.id] || away[r.id] || locked[r.id]) return;
       locked[r.id] = true;
-      model.locks.push({ row: '(' + where + ')', email: r.email, name: r.name, table: String(r.table), why: 'Same table as ' + from.name });
+      model.locks.push({ row: '(' + where + ')', email: r.email, name: r.name, table: String(r.table), why: 'Same table as ' + from.name, sameTables: true });
       added++;
     });
     model.rules.forEach(function (r) { if (SAME_TABLE_RULES.indexOf(r.id) >= 0) r.on = false; });
@@ -3779,6 +3973,8 @@ var SMMoves = (function () {
     if (!at.length) throw new Error('That person isn\'t in the seating any more. Reload the page.');
     var row = values[at[0]], table = SMRead.wholeNumber(cell(row, idx.Table));
     if (isNaN(table)) throw new Error(cell(row, idx.Name) + ' has no table number, so they can\'t be kept in place.');
+    // Kept already (a second click, or another window): nothing to add.
+    if (idx.Locked >= 0 && /^y/i.test(cell(row, idx.Locked))) return { already: true, name: cell(row, idx.Name), table: table };
     var copy = values.map(function (r) { return r.slice(); });
     if (idx.Locked >= 0) copy[at[0]][idx.Locked] = 'Yes';
     // A person moved by hand keeps that note, so Sort again can still count them as moved.
@@ -3806,10 +4002,12 @@ var SMMoves = (function () {
   function handCounts(values, model) {
     var moved = 0;
     if (values && values.length) people(values).forEach(function (p) { if (p.moved) moved++; });
-    return { moved: moved, kept: model.locks.length };
+    return { moved: moved, kept: keptCount(model.locks) };
   }
+  // Locked seats rows for this meal. A "Same tables as" meal's own locks (in memory) don't count.
+  function keptCount(locks) { return locks.filter(function (L) { return !L.sameTables; }).length; }
 
-  return { MOVED: MOVED, KEPT: KEPT, layout: layout, people: people, move: move, keep: keep, letGo: letGo, handCounts: handCounts };
+  return { MOVED: MOVED, KEPT: KEPT, layout: layout, people: people, move: move, keep: keep, letGo: letGo, handCounts: handCounts, keptCount: keptCount };
 }());
 
 /*
@@ -3828,6 +4026,11 @@ var SMMoves = (function () {
  * for people in the school's domain. Each person acts with their own Google permissions, so only
  * people who can edit the spreadsheet can see or change anything. A web app has no "active"
  * spreadsheet, so smBook_() opens it by the ID that every menu item saves.
+ *
+ * Speed (Dec 10): reading a tab is the slow part in Apps Script, so one run (one menu item, or one
+ * click on the dashboard) reads each tab at most once (smTab_), builds the model once (smModel_)
+ * and shares both with everything the page is sent. A write helper marks the tabs it wrote, so
+ * only those are read again. tests/reads.test.cjs counts the reads of every action.
  */
 
 var SM_SETUP_TABS = ['Event', 'Rules', 'Tables', 'Not attending', 'Locked seats', 'Seating history', 'Waiter history'];
@@ -3837,15 +4040,22 @@ var SM_PRACTICE_TABS = ['Students', 'Faculty', 'Faculty list', 'Not attending', 
 var SM_SETTINGS_TABS = ['Event', 'Rules', 'Tables'];
 // Tabs the dashboard reads on top of SM_READ_TABS, to show the last result.
 var SM_RESULT_TABS = ['SM Check', 'SM Needs you', 'SM Run log'];
-var SM_READ_TABS = ['Event', 'Rules', 'Tables', 'Students', 'Faculty', 'Faculty list', 'Not attending', 'Locked seats', 'Seating history', 'Waiter history', 'SM Seating', 'Past event'];
+var SM_READ_TABS = ['Event', 'Rules', 'Tables', 'Students', 'Faculty', 'Faculty list', 'Not attending', 'Locked seats', 'Seating history', 'Waiter history', 'SM Seating'];
+// The tabs the model is made from (smModel_). A write to one of them means building it again.
+// (SM Meals counts too, for the meal in progress: see smChanged_.)
+var SM_MODEL_TABS = ['Event', 'Rules', 'Tables', 'Students', 'Faculty', 'Faculty list', 'Not attending', 'Locked seats', 'Seating history', 'Waiter history'];
 
 // The one Script Property: the main spreadsheet's ID, so the web app knows which file to open.
 var SM_BOOK_KEY = 'SM_SPREADSHEET_ID';
 // How long a write waits for someone else's to finish before giving up, and what it says then.
 var SM_LOCK_WAIT_MS = 10000;
 var SM_BUSY = 'Someone else is sorting right now. Try again in a minute.';
-// Size of the dashboard when it opens inside the spreadsheet instead of in its own tab.
+// What a page hears when the settings it changed were also changed in the spreadsheet since it opened.
+var SM_STALE = 'These settings changed in the spreadsheet since this page opened. Reload to see them.';
+// Size of the dashboard when it opens inside the spreadsheet instead of in its own tab, and of the
+// "Get the dashboard link" box (tall enough for the link, Copy and Open it without scrolling).
 var SM_DIALOG_SIZE = [1080, 680];
+var SM_LINK_SIZE = [600, 480];
 
 // ---------- Menu ----------
 
@@ -3876,7 +4086,7 @@ function SM_makePracticeData() { smRun_(function () { return smWithLock_(smMakeP
 // menu item first saves this spreadsheet's ID, so the dashboard's own link can find it.
 function smRun_(action) {
   var ui = SpreadsheetApp.getUi();
-  SM_BOOK_CACHE = null;
+  smFresh_();
   try {
     smRememberBook_();
     var message = action();
@@ -3901,7 +4111,7 @@ function smPrompt_(title, question) {
 
 // The main spreadsheet for this run. From the menu it is the open spreadsheet. In the web app there
 // is none, so it is opened by the ID in Script Properties, with the signed-in person's own access.
-// Cached for one run; every entry point (smRun_, SM_api, doGet) clears the cache first.
+// Kept for one run; every entry point (smRun_, SM_api, doGet) starts over with smFresh_.
 var SM_BOOK_CACHE = null;
 function smBook_() {
   if (SM_BOOK_CACHE) return SM_BOOK_CACHE;
@@ -3955,39 +4165,135 @@ function smWebAppUrl_() {
 }
 
 // Runs fn while holding the script lock, so two people can't write at once. A second person waits
-// up to SM_LOCK_WAIT_MS, then gets SM_BUSY. Nested calls in one run share the lock.
+// up to SM_LOCK_WAIT_MS, then gets SM_BUSY. Nested calls in one run share the lock. Anything read
+// before the lock may have changed while this run waited, so it is read again inside.
 var SM_LOCKED = false;
 function smWithLock_(fn) {
   if (SM_LOCKED) return fn();
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(SM_LOCK_WAIT_MS)) { var e = new Error(SM_BUSY); e.busy = true; throw e; }
   SM_LOCKED = true;
+  smForget_();
   try { return fn(); } finally { SM_LOCKED = false; lock.releaseLock(); }
 }
 
-// ---------- Reading ----------
+// ---------- Reading: each tab once per run ----------
 
-// Every tab the program reads, each with one getValues. A missing tab is null. The dashboard also
-// reads the result tabs (more), to show the last Sort.
-function smReadTabs_(more) {
-  var ss = smBook_(), tabs = {};
-  SM_READ_TABS.concat(more || []).forEach(function (name) {
-    var s = ss.getSheetByName(name);
-    tabs[name] = s && s.getLastRow() > 0 ? s.getDataRange().getValues() : null;
+// What this run has found and read so far. smFresh_ empties all of it at the start of each run.
+var SM_SHEETS = null;   // { tab name: sheet }, from one getSheets() call
+var SM_VALUES = null;   // { tab name: its values, or null for a missing or empty tab }
+var SM_MODEL = null;    // { model } or { error }: smModel_'s answer for this run
+var SM_COMING = null;   // { ctx } or { error }: smComing_'s answer for this run
+var SM_SAVED = false;   // true once this run saved the settings the page changed
+
+function smFresh_() {
+  SM_BOOK_CACHE = null;
+  SM_SAVED = false;
+  smForget_();
+}
+// Forgets the tabs found and read so far (not the spreadsheet itself).
+function smForget_() {
+  SM_SHEETS = null;
+  SM_VALUES = {};
+  SM_MODEL = null;
+  SM_COMING = null;
+}
+
+// A tab of the main spreadsheet by name, or null. One getSheets() finds them all for the run.
+function smSheet_(name) {
+  return Object.prototype.hasOwnProperty.call(smSheets_(), name) ? SM_SHEETS[name] : null;
+}
+function smSheets_() {
+  if (!SM_SHEETS) {
+    SM_SHEETS = {};
+    smBook_().getSheets().forEach(function (s) { SM_SHEETS[s.getName()] = s; });
+  }
+  return SM_SHEETS;
+}
+// The write helpers tell the list of tabs when they add or remove one (s is null when removed).
+function smTabAdded_(name, s) {
+  var all = smSheets_();
+  if (s) all[name] = s; else delete all[name];
+  smChanged_(name);
+}
+
+// One tab's values, read the first time they are needed in this run and kept after that. A
+// missing tab, or one with nothing in it, is null.
+function smTab_(name) {
+  if (!SM_VALUES) SM_VALUES = {};
+  if (!Object.prototype.hasOwnProperty.call(SM_VALUES, name)) {
+    var s = smSheet_(name), values = s ? s.getDataRange().getValues() : null;
+    var any = values && values.some(function (row) { return row.some(function (v) { return v !== ''; }); });
+    SM_VALUES[name] = any ? values : null;
+  }
+  return SM_VALUES[name];
+}
+// Every write helper calls this for each tab it changed, so the next smTab_ reads it again, and
+// the model is built again when it is made from that tab. SM Meals only matters to the model for
+// the meal in progress (who to seat anyway, and Same tables as), so smModel_ looks at that first.
+function smChanged_(name) {
+  if (SM_VALUES) delete SM_VALUES[name];
+  if (name === SMMeals.TAB) { if (SM_MODEL) SM_MODEL.recheck = true; return; }
+  if (SM_MODEL_TABS.indexOf(name) >= 0) { SM_MODEL = null; SM_COMING = null; }
+}
+
+// Every tab the program and the dashboard read, as one object for the core files: tabs['Students']
+// reads Students the first time it is used (smTab_), and gives the same values after that. A tab
+// nothing looks at is never read, so a quick question (Sort again?) doesn't read Students at all.
+function smTabs_() {
+  var tabs = {};
+  SM_READ_TABS.concat(SM_RESULT_TABS).forEach(function (name) {
+    Object.defineProperty(tabs, name, { enumerable: true, get: function () { return smTab_(name); } });
   });
   return tabs;
 }
+
+// The model Sort uses (SMRead.readWorkbook), built once per run and shared by the action and
+// everything the page is sent. It has this meal's "Seat them anyway" faculty and, for a "Same
+// tables as" meal, everyone's table from that meal. Throws what stopped it, every time it is asked.
+function smModel_() {
+  if (SM_MODEL && SM_MODEL.recheck) {
+    SM_MODEL.recheck = false;
+    if (smMealKey_(smMeal_()) !== SM_MODEL.key) { SM_MODEL = null; SM_COMING = null; }
+  }
+  if (!SM_MODEL) {
+    var meal = smMeal_();
+    try {
+      var model = SMRead.readWorkbook(smTabs_(), { seatAnyway: meal.seatAnyway });
+      if (meal.sameTables) SMMeals.applySameTables(model, meal.sameTables);
+      SM_MODEL = { model: model, key: smMealKey_(meal) };
+    } catch (e) { SM_MODEL = { error: e, key: smMealKey_(meal) }; }
+  }
+  if (SM_MODEL.error) throw SM_MODEL.error;
+  return SM_MODEL.model;
+}
+// The meal in progress, from SM Meals (a new one when it isn't there yet).
+function smMeal_() {
+  return SMMeals.current(SMMeals.read(smTab_(SMMeals.TAB)), SMRead.readEvent(smTab_('Event')));
+}
+// What the model takes from the meal in progress.
+function smMealKey_(meal) { return JSON.stringify([meal.name, meal.date, meal.seatAnyway, meal.sameTables]); }
+// The model, or null when something stops it (the page shows what).
+function smModelOrNull_() { try { return smModel_(); } catch (e) { return null; } }
+// Who's coming and the tables set (SMSeat.prepare on the model), worked out once per run.
+function smComing_() {
+  if (!SM_COMING) {
+    try { SM_COMING = { ctx: SMSeat.prepare(smModel_()) }; } catch (e) { SM_COMING = { error: e }; }
+  }
+  if (SM_COMING.error) throw SM_COMING.error;
+  return SM_COMING.ctx;
+}
+
 // Creates any missing setup tab with its defaults. Existing tabs are never touched.
 function smEnsureSetup_() {
-  var ss = smBook_(), missing = SM_SETUP_TABS.filter(function (name) { return !ss.getSheetByName(name); });
+  var missing = SM_SETUP_TABS.filter(function (name) { return !smSheet_(name); });
   if (!missing.length) return;
   var defaults = SMRead.setupDefaults();
   smWithLock_(function () { missing.forEach(function (name) { createTabOnce_(name, defaults[name]); }); });
 }
 function smHasData_(name) {
-  var s = smBook_().getSheetByName(name);
-  if (!s || s.getLastRow() === 0) return false;
-  return s.getDataRange().getValues().some(function (row) { return row.some(function (v) { return String(v).trim() !== ''; }); });
+  var values = smTab_(name);
+  return !!values && values.some(function (row) { return row.some(function (v) { return String(v).trim() !== ''; }); });
 }
 
 // ---------- Sort ----------
@@ -3995,7 +4301,7 @@ function smHasData_(name) {
 function smSort_(newShuffle) {
   var ui = SpreadsheetApp.getUi(), label = newShuffle ? 'Sort again' : 'Sort';
   smEnsureSetup_();
-  if (smBook_().getSheetByName('SM Seating')) {
+  if (smSheet_('SM Seating')) {
     var ok = smAsk_('This replaces SM Seating and the shared tabs, including changes made by hand. Rows in Locked seats stay put. Continue?', ui.ButtonSet.OK_CANCEL);
     if (ok !== ui.Button.OK) return label + ' cancelled. Nothing changed.';
   }
@@ -4005,25 +4311,34 @@ function smSort_(newShuffle) {
   return smWithLock_(function () { return smSortNow_(smWho_(who), newShuffle); });
 }
 // The sort itself: reads the tabs, seats everyone, rewrites the SM tabs and adds a line to SM Run
-// log. The menu and the dashboard both end here, inside the lock.
+// log. The menu and the dashboard both end here, inside the lock. A new shuffle number is saved
+// first, so the model is built once, with it.
 function smSortNow_(who, newShuffle) {
-  var tabs = smReadTabs_(), model = SMRead.readWorkbook(tabs);
-  smSameTables_(model);
-  if (newShuffle) {
-    model.event.seed = model.event.seed + 1;
-    setEventValue_('Seed', model.event.seed);
-  }
-  var result = SMSeat.sort(model), out = SMOutput.allTabs(model, result, true);
+  if (newShuffle) setEventValue_('Seed', SMRead.readEvent(smTab_('Event')).seed + 1);
+  smEnoughSeats_();
+  var model = smModel_(), result = SMSeat.sort(model), out = SMOutput.allTabs(model, result, true);
   SMOutput.TAB_ORDER.forEach(function (name) { if (out[name]) writeTab_(name, out[name]); });
   appendRows_('SM Run log', [SMOutput.runLogRow(model, result, who, smNow_())]);
   return SMOutput.sortMessage(model, result);
 }
 
+// Stops a Sort before it writes anything when the tables set have fewer seats than people coming.
+// Sort would otherwise fill the seats there are and leave everyone else out of the lists (found
+// in the Check thread, Dec 10: one table set, or 1 seat per table). The words match Set up's.
+function smEnoughSeats_() {
+  var ctx = smComing_(), seats = 0, coming = ctx.students.length + ctx.adults.length;
+  ctx.tables.forEach(function (t) { seats += t.seats; });
+  ctx.units.forEach(function (u) { coming += u.guests.length; });
+  if (coming <= seats) return;
+  var more = coming - seats;
+  throw smError_('seats', (more === 1 ? 'There is 1 more person' : 'There are ' + more + ' more people') + ' coming than seats: ' + coming + ' coming, and ' +
+    SMRead.plural(seats, 'seat') + ' at ' + SMRead.plural(ctx.tables.length, 'table') + '. Set more tables, or add seats at each table, then sort again. Nothing changed.');
+}
+
 // ---------- Check again ----------
 
 function smCheckAgain_() {
-  var tabs = smReadTabs_(), model = SMRead.readWorkbook(tabs), seating = SMRead.readSeating(tabs['SM Seating']);
-  smSameTables_(model);
+  var model = smModel_(), seating = SMRead.readSeating(smTab_('SM Seating'));
   var result = SMSeat.checkAgain(model, seating), out = SMOutput.allTabs(model, result, false);
   SMOutput.TAB_ORDER.forEach(function (name) { if (out[name]) writeTab_(name, out[name]); });
   return SMOutput.checkMessage(result);
@@ -4034,7 +4349,7 @@ function smCheckAgain_() {
 // The web app. Anyone in the school's domain can open the link, but the page only works for people
 // who can open the spreadsheet; everyone else gets a short page saying whom to ask.
 function doGet() {
-  SM_BOOK_CACHE = null;
+  smFresh_();
   var problem = smAccessProblem_();
   if (problem) return smPage_({ where: 'web', mode: 'access', message: problem, email: smUserEmail_() });
   return smPage_({ where: 'web', mode: 'app' });
@@ -4059,7 +4374,7 @@ function SM_getDashboardLink() {
       return 'The dashboard doesn\'t have its own link yet. Someone who can edit the script sets it up once: Extensions > Apps Script > Deploy > New deployment > ' +
         'Web app. Execute as: User accessing the web app. Who has access: Anyone within your school. Deploy, then choose this menu item again.';
     }
-    SpreadsheetApp.getUi().showModalDialog(smPage_({ where: 'dialog', mode: 'link', url: url }).setWidth(560).setHeight(300), 'The dashboard link');
+    SpreadsheetApp.getUi().showModalDialog(smPage_({ where: 'dialog', mode: 'link', url: url }).setWidth(SM_LINK_SIZE[0]).setHeight(SM_LINK_SIZE[1]), 'The dashboard link');
   });
 }
 
@@ -4094,72 +4409,104 @@ var SM_ACTIONS = {
   showTab: { write: false, run: smApiShowTab_ }
 };
 // More of what the page gets with every answer. Tasks 2 and 3 push a function (tabs, state) that
-// adds a key to state. tabs has SM_READ_TABS and SM_RESULT_TABS; push a tab name onto
-// SM_RESULT_TABS to have it read too.
+// adds a key to state. tabs has SM_READ_TABS and SM_RESULT_TABS (each read the first time it is
+// used); push a tab name onto SM_RESULT_TABS to have it there too. Use smModel_() and smComing_()
+// for the model and who's coming, so they are worked out once.
 var SM_STATE_PARTS = [];
 
-// Takes the action's name and its input as text (JSON), and answers with text (JSON): always
-// { state } (everything the page shows) plus what the action returned, or { stopped } with what a
-// person has to fix, or { noAccess } when this account can't open the spreadsheet. Never throws.
+// Takes the action's name and its input as text (JSON), and answers with text (JSON): what the
+// action returned plus { state } (everything the page shows), or { stopped } with what a person
+// has to fix, or { noAccess } when this account can't open the spreadsheet. A question (confirm)
+// or a refused save (stale) comes back without state: nothing changed, so the page keeps its own.
+// saved: true says the settings the page sent were saved. Never throws.
 function SM_api(action, json) {
-  SM_BOOK_CACHE = null;
+  smFresh_();
   var step = Object.prototype.hasOwnProperty.call(SM_ACTIONS, action) ? SM_ACTIONS[action] : null, input, out;
-  if (!step) return JSON.stringify({ stopped: 'The page asked for "' + action + '", which this script doesn\'t have. Reload the page; if it happens again, the script needs pasting again.' });
+  if (!step) return JSON.stringify({ stopped: 'The page asked for ' + (typeof action === 'string' && action.trim() ? '"' + action.slice(0, 40) + '"' : 'something') + ', which this script doesn\'t have. Reload the page; if it happens again, the script needs pasting again.' });
   try { input = json ? JSON.parse(json) : {}; } catch (e) { return JSON.stringify({ stopped: 'The page sent something the script couldn\'t read. Reload the page.' }); }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) input = {};
   var problem = smAccessProblem_();
   if (problem) return JSON.stringify({ noAccess: problem, email: smUserEmail_() });
   try {
     smEnsureSetup_();
     out = step.write ? smWithLock_(function () { return step.run(input); }) : step.run(input);
+    if (!out || typeof out !== 'object') out = {};
   } catch (e) {
     out = { stopped: e && e.busy ? SM_BUSY : smMessage_(e) };
     if (e && e.busy) out.busy = true;
   }
-  out.state = smState_();
+  if (SM_SAVED) out.saved = true;
+  if (!out.confirm && !out.stale) {
+    try { out.state = smState_(); } catch (e) { if (!out.stopped) out.stopped = smMessage_(e); }
+  }
   return JSON.stringify(out);
 }
 
-// Everything the page shows: the settings and last result (SMPanel.state), who is signed in, the
+// Everything the page shows: the settings and last result (SMPanel.state), the fingerprint of the
+// settings tabs it was drawn from (loaded, sent back with every change), who is signed in, the
 // spreadsheet's name, link and tab IDs (so the page can link to a tab), and what tasks add.
 function smState_() {
-  var ss = smBook_(), tabs = smReadTabs_(SM_RESULT_TABS), state = SMPanel.state(tabs), ids = {};
-  ss.getSheets().forEach(function (s) { ids[s.getName()] = s.getSheetId(); });
+  var ss = smBook_(), tabs = smTabs_(), state = SMPanel.state(tabs, { model: smModel_, coming: smComing_ }), ids = {}, all = smSheets_();
+  Object.keys(all).forEach(function (name) { ids[name] = all[name].getSheetId(); });
+  state.loaded = SMPanel.fingerprint(tabs);
   state.user = SMPanel.user(smUserEmail_());
   state.book = { name: ss.getName(), url: ss.getUrl(), tabs: ids };
   SM_STATE_PARTS.forEach(function (add) { add(tabs, state); });
   return state;
 }
 
-// Saves what the page shows into Event, Rules and Tables. Returns { problems, count }.
-function smDashSave_(settings) {
-  var e = SMPanel.edits(smReadTabs_(), settings);
+// Saves the settings the person changed on the page into Event, Rules and Tables. The page sends
+// only what changed (input.changes: { key: { was, now } }, see SMPanel.merge) and the fingerprint
+// of the tabs it was drawn from (input.loaded). Settings the person didn't change keep what the
+// tabs say now. Returns { problems, count }, or { stale: true } (nothing written) when a setting
+// the person changed was also changed in the spreadsheet since the page was drawn.
+function smDashSave_(input) {
+  input = input || {};
+  if (input.settings) return { problems: ['This page is from an older version of Seated Meals. Reload it, then make the change again.'], count: 0 };
+  var sent = input.changes;
+  if (sent === undefined || sent === null) return { problems: [], count: 0 };
+  if (typeof sent === 'object' && !Array.isArray(sent) && !Object.keys(sent).length) return { problems: [], count: 0 };
+  var tabs = smTabs_(), m = SMPanel.merge(tabs, sent, input.loaded);
+  if (m.problems.length) return { problems: m.problems, count: 0 };
+  if (m.conflicts.length) return { problems: [], count: 0, stale: true };
+  var e = SMPanel.edits(tabs, m.settings);
   if (e.problems.length) return { problems: e.problems, count: 0 };
   SM_SETTINGS_TABS.forEach(function (name) { setSettings_(name, e.tabs[name]); });
+  SM_SAVED = true;
   return { problems: [], count: SMPanel.editCount(e) };
 }
+// Saves what the page changed (smDashSave_). Returns null when that worked, or what the action
+// answers instead: the problems, or { stopped, stale } for a page drawn before the spreadsheet changed.
+function smSaveFirst_(input) {
+  var saved = smDashSave_(input);
+  if (saved.stale) return { stopped: SM_STALE, stale: true };
+  if (saved.problems.length) return { problems: saved.problems };
+  return null;
+}
 function smApiSave_(input) {
-  var saved = smDashSave_(input.settings);
+  var saved = smDashSave_(input);
+  if (saved.stale) return { stopped: SM_STALE, stale: true };
   return saved.problems.length ? { problems: saved.problems } : { message: saved.count ? 'Saved' : 'Nothing to save' };
 }
 // Sort or Shuffle: saves the settings, then sorts. A seating that already exists is replaced only
 // when the page says replace: true, after asking the person.
 function smApiSort_(input, newShuffle) {
-  if (smBook_().getSheetByName('SM Seating') && !input.replace) return { confirm: 'replace' };
-  var saved = smDashSave_(input.settings);
-  if (saved.problems.length) return { problems: saved.problems };
+  if (smSheet_('SM Seating') && !input.replace) return { confirm: 'replace' };
+  var stop = smSaveFirst_(input);
+  if (stop) return stop;
   return { message: smSortNow_(smWho_(input.note), newShuffle) };
 }
 function smApiCheck_(input) {
-  var saved = smDashSave_(input.settings);
-  if (saved.problems.length) return { problems: saved.problems };
+  var stop = smSaveFirst_(input);
+  if (stop) return stop;
   return { message: smCheckAgain_() };
 }
 // Inside the spreadsheet, shows one of its tabs behind the dashboard. (In the page's own tab, the
 // page links to the tab instead.)
 function smApiShowTab_(input) {
-  var name = String(input.name || ''), ss = smBook_();
-  if (SM_READ_TABS.concat(SMOutput.TAB_ORDER, SM_RESULT_TABS).indexOf(name) < 0) return { stopped: 'The dashboard can\'t open "' + name + '".' };
-  var s = ss.getSheetByName(name);
+  var name = typeof input.name === 'string' ? input.name : '', ss = smBook_();
+  if (SM_READ_TABS.concat(SMOutput.TAB_ORDER, SM_RESULT_TABS).indexOf(name) < 0) return { stopped: name ? 'The dashboard can\'t open "' + name.slice(0, 40) + '".' : 'The dashboard asked to open a tab without a name. Reload the page.' };
+  var s = smSheet_(name);
   if (!s) return { stopped: 'There is no ' + name + ' tab yet.' };
   ss.setActiveSheet(s);
   return {};
@@ -4174,10 +4521,10 @@ function smApiShowTab_(input) {
 // screen), state.directory (names to suggest as someone types), state.seat (everyone in SM
 // Seating, and how many were moved or kept by hand) and state.waiters (this meal and the year).
 SM_STATE_PARTS.push(function (tabs, state) {
-  var model;
-  try { model = SMRead.readWorkbook(tabs); } catch (e) { return; }
+  var model = smModelOrNull_();
+  if (!model) return;
   var ctx;
-  try { ctx = SMSeat.prepare(model); } catch (e) { ctx = null; }
+  try { ctx = smComing_(); } catch (e) { ctx = null; }
   if (ctx) state.attendance = SMAttendance.summary(model, ctx, tabs['Not attending']);
   state.directory = SMAttendance.choices(model);
   if (tabs['SM Seating']) {
@@ -4187,34 +4534,28 @@ SM_STATE_PARTS.push(function (tabs, state) {
   }
 });
 
-// The page sends its settings with every action (SM.run). Save them first, as Sort does, so a
-// setting changed a moment ago isn't lost. Returns problems to show, or null.
-function smTask2Save_(input) {
-  if (!input || !input.settings) return null;
-  var saved = smDashSave_(input.settings);
-  return saved.problems.length ? saved.problems : null;
-}
-// Reads the model for this meal, or stops with what to fix.
-function smTask2Model_() { return SMRead.readWorkbook(smReadTabs_()); }
+// The page sends what the person changed in the settings with every action (SM.run). Save it
+// first, as Sort does, so a setting changed a moment ago isn't lost. Returns null, or what to answer.
+function smTask2Save_(input) { return smSaveFirst_(input); }
 
 // A pasted list, matched to students and faculty. Nothing is written: the page shows the matches
 // and adds the people the person picks with addNotComing.
 SM_ACTIONS.matchList = { write: false, run: function (input) {
-  var text = String(input.text || '');
+  var text = typeof input.text === 'string' ? input.text : '';
   if (text.trim() === '') return { problems: ['Paste a list of names first, one per line.'] };
   if (text.length > 50000) return { problems: ['That list is too long to match at once. Paste up to about a thousand names.'] };
-  return { match: SMAttendance.matchList(text, smTask2Model_()) };
+  return { match: SMAttendance.matchList(text, smModel_()) };
 } };
 
 // Adds people to Not attending, for this meal (every: false) or every meal (every: true). input:
 // { ids: [student or faculty ids], why, every }. People already on the list for this meal are skipped.
 SM_ACTIONS.addNotComing = { write: true, run: function (input) {
-  var problems = smTask2Save_(input);
-  if (problems) return { problems: problems };
-  var model = smTask2Model_(), tabs = smReadTabs_(), byId = {}, already = {};
+  var stop = smTask2Save_(input);
+  if (stop) return stop;
+  var model = smModel_(), byId = {}, already = {};
   SMAttendance.directory(model).forEach(function (p) { byId[p.id] = p; });
-  SMAttendance.notComing(tabs['Not attending'], model).forEach(function (r) { if (r.id) already[r.id] = true; });
-  var ids = (input.ids || []).map(String), meal = input.every ? '' : model.event.name, items = [], skipped = 0, seen = {};
+  SMAttendance.notComing(smTab_('Not attending'), model).forEach(function (r) { if (r.id) already[r.id] = true; });
+  var ids = (Array.isArray(input.ids) ? input.ids : []).map(String), meal = input.every ? '' : model.event.name, items = [], skipped = 0, seen = {};
   ids.forEach(function (id) {
     var p = byId[id];
     if (!p || seen[id]) return;
@@ -4223,22 +4564,42 @@ SM_ACTIONS.addNotComing = { write: true, run: function (input) {
     items.push(SMAttendance.notComingItem(p, input.why, meal));
   });
   if (!items.length) return skipped ? { message: (skipped === 1 ? 'Already on the list.' : 'All of them are already on the list.') } : { problems: ['Pick at least one person to add.'] };
-  addPeopleRows_('Not attending', SMAttendance.rowsFor('Not attending', tabs['Not attending'], items));
+  addPeopleRows_('Not attending', SMAttendance.rowsFor('Not attending', smTab_('Not attending'), items));
   return { message: 'Added ' + items.length + ' to Not coming' + (input.every ? ' for every meal.' : ' for ' + model.event.name + '.') + (skipped ? ' ' + skipped + ' already there.' : ''), added: items.length };
 } };
 
 // Takes one row off Not attending. input: { row, email, name }, as the page showed it; the row is
 // removed only if it still says that, so a tab changed by hand in the meantime is never touched.
 SM_ACTIONS.removeNotComing = { write: true, run: function (input) {
-  var problems = smTask2Save_(input);
-  if (problems) return { problems: problems };
-  var tabs = smReadTabs_(), ev = SMRead.readEvent(tabs['Event']), row = Number(input.row);
-  var r = SMRead.readNotAttending(tabs['Not attending'], ev).filter(function (x) { return x.row === row; })[0];
+  var stop = smTask2Save_(input);
+  if (stop) return stop;
+  var ev = SMRead.readEvent(smTab_('Event')), row = Number(input.row);
+  var r = SMRead.readNotAttending(smTab_('Not attending'), ev).filter(function (x) { return x.row === row; })[0];
   if (!r || SMRead.norm(r.email) !== SMRead.norm(input.email) || (!r.email && SMRead.nameKey(r.name) !== SMRead.nameKey(input.name))) {
     return { stopped: 'Not attending changed since this page was drawn, so nothing was removed. Look again and try once more.' };
   }
   removePeopleRows_('Not attending', [row]);
   return { message: (input.label || r.name || r.email) + ' is coming again.' };
+} };
+
+// "Seat them anyway" on the People screen. A faculty member whose answer says they won't be at
+// this dinner (on leave, away, not coming) is left out of it. seat: true seats them after all,
+// seat: false leaves them out again. The choice is kept with the meal in SM Meals, so every Sort
+// and Shuffle of this meal follows it, and the next meal leaves them out again until someone
+// says otherwise. input: { id (their email, as the page has it), seat }.
+SM_ACTIONS.seatAnyway = { write: true, run: function (input) {
+  var stop = smTask2Save_(input);
+  if (stop) return stop;
+  var id = SMRead.norm(input.id), model = smModel_(), seat = input.seat === true;
+  var p = model.adults.filter(function (a) { return a.away && a.id === id; })[0];
+  if (!p) return { stopped: 'That person\'s answer doesn\'t say they won\'t be at this dinner any more. Reload the page.' };
+  var ev = model.event, meals = SMMeals.read(smTab_(SMMeals.TAB)), meal = SMMeals.current(meals, ev);
+  var list = meal.seatAnyway.filter(function (x) { return SMRead.norm(x) !== id; });
+  if (seat) list.push(p.id);
+  meal.seatAnyway = list;
+  writeMealsTab_(SMMeals.rows(SMMeals.put(meals, meal)));
+  var after = smSheet_('SM Seating') ? ' Sort again to update the seating.' : '';
+  return { message: (seat ? p.name + ' will be seated at ' + ev.name + '.' : p.name + ' is left out of ' + ev.name + ' again.') + after };
 } };
 
 // Writes a changed SM Seating and checks it, the same as Check again.
@@ -4249,47 +4610,52 @@ function smTask2Seating_(values) {
 
 // Moves a person to another table. input: { key, to, why (Undo only: their Why before) }.
 SM_ACTIONS.move = { write: true, run: function (input) {
-  var problems = smTask2Save_(input);
-  if (problems) return { problems: problems };
-  var tabs = smReadTabs_(), ev = SMRead.readEvent(tabs['Event']), tables = SMRead.readTables(tabs['Tables'], ev);
-  var m = SMMoves.move(tabs['SM Seating'], String(input.key || ''), input.to, tables, input.why === undefined ? {} : { why: String(input.why) });
+  var stop = smTask2Save_(input);
+  if (stop) return stop;
+  var ev = SMRead.readEvent(smTab_('Event')), tables = SMRead.readTables(smTab_('Tables'), ev);
+  var m = SMMoves.move(smTab_('SM Seating'), String(input.key || ''), input.to, tables, input.why === undefined ? {} : { why: String(input.why) });
   smTask2Seating_(m.values);
   var who = m.names[0] + (m.names.length > 1 ? ' and ' + SMRead.text(m.names.length - 1) + (m.names.length === 2 ? ' guest' : ' guests') : '');
-  return { message: who + ' moved to table ' + m.to + '.' + (m.over ? ' Table ' + m.to + ' now has ' + m.count + ' people for ' + m.seats + ' seats.' : ''),
+  return { message: who + ' moved to table ' + m.to + '.' + (m.over ? ' Table ' + m.to + ' now has ' + SMRead.plural(m.count, 'person', 'people') + ' for ' + SMRead.plural(m.seats, 'seat') + '.' : ''),
     moved: { from: m.from, to: m.to, over: m.over, count: m.count, seats: m.seats } };
 } };
 
 // Keeps a person at their table for this meal's next Sort: a Locked seats row for this meal.
 SM_ACTIONS.keep = { write: true, run: function (input) {
-  var problems = smTask2Save_(input);
-  if (problems) return { problems: problems };
-  var tabs = smReadTabs_(), ev = SMRead.readEvent(tabs['Event']);
-  var k = SMMoves.keep(tabs['SM Seating'], String(input.key || ''), ev.name);
-  addPeopleRows_('Locked seats', SMAttendance.rowsFor('Locked seats', tabs['Locked seats'], [k.item]));
+  var stop = smTask2Save_(input);
+  if (stop) return stop;
+  var ev = SMRead.readEvent(smTab_('Event'));
+  var k = SMMoves.keep(smTab_('SM Seating'), String(input.key || ''), ev.name);
+  if (k.already) return { message: k.name + ' already stays at table ' + k.table + ' when you sort again.' };
+  addPeopleRows_('Locked seats', SMAttendance.rowsFor('Locked seats', smTab_('Locked seats'), [k.item]));
   smTask2Seating_(k.values);
   return { message: k.name + ' stays at table ' + k.table + ' when you sort again.' };
 } };
 
 // Lets a kept person go: removes their Locked seats rows for this meal.
 SM_ACTIONS.letGo = { write: true, run: function (input) {
-  var problems = smTask2Save_(input);
-  if (problems) return { problems: problems };
-  var tabs = smReadTabs_(), ev = SMRead.readEvent(tabs['Event']);
-  var g = SMMoves.letGo(tabs['SM Seating'], String(input.key || ''), tabs['Locked seats'], ev);
+  var stop = smTask2Save_(input);
+  if (stop) return stop;
+  var ev = SMRead.readEvent(smTab_('Event'));
+  var g = SMMoves.letGo(smTab_('SM Seating'), String(input.key || ''), smTab_('Locked seats'), ev);
   if (g.rows.length) removePeopleRows_('Locked seats', g.rows);
   smTask2Seating_(g.values);
   return { message: g.name + ' can move when you sort again.' };
 } };
 
 // Sort and Shuffle ask before replacing a seating. The question says what is lost: how many people
-// were moved by hand, and how many kept in place stay put.
+// were moved by hand, and how many kept in place stay put. Only SM Seating and Locked seats are
+// read for it, so the question comes back quickly.
 ['sort', 'shuffle'].forEach(function (name) {
   var task1 = SM_ACTIONS[name].run;
   SM_ACTIONS[name] = { write: true, run: function (input) {
     var out = task1(input);
     if (out && out.confirm) {
-      var tabs = smReadTabs_();
-      try { out.hand = SMMoves.handCounts(tabs['SM Seating'], SMRead.readWorkbook(tabs)); } catch (e) { out.hand = { moved: 0, kept: 0 }; }
+      try {
+        var ev = SMRead.readEvent(smTab_('Event'));
+        var locks = SMRead.readLocks(smTab_('Locked seats'), ev).filter(function (r) { return SMRead.forMeal(r, ev.name); });
+        out.hand = SMMoves.handCounts(smTab_('SM Seating'), { locks: locks });
+      } catch (e) { out.hand = { moved: 0, kept: 0 }; }
     }
     return out;
   } };
@@ -4323,42 +4689,35 @@ function smMealsContext_(tabs) {
   var history = SMMeals.historyMeals({ seatingHistory: SMRead.readSeatingHistory(tabs['Seating history'], ev), waiterHistory: SMRead.readWaiterHistory(tabs['Waiter history'], ev) });
   return { inHistory: history, seatingKey: SMMeals.fingerprint(tabs['SM Seating']), today: smToday_() };
 }
-// The meals in SM Meals.
-function smReadMeals_() {
-  var s = smBook_().getSheetByName(SMMeals.TAB);
-  return SMMeals.read(s && s.getLastRow() > 0 ? s.getDataRange().getValues() : null);
+// The settings snapshot for the meal in progress, from the tabs as they are now. It uses the model
+// when this run has one already; otherwise only the student list is read, for the forms.
+function smSnapshot_() {
+  var model = SM_MODEL && SM_MODEL.model ? SM_MODEL.model : null;
+  return SMMeals.snapshot(SMPanel.settings(smTabs_(), model));
 }
-// For a "Same tables as" meal: everyone keeps their table from that meal, in memory, for this
-// Sort or Check again. Does nothing for any other meal.
-function smSameTables_(model) {
-  var meal = SMMeals.current(smReadMeals_(), model.event);
-  if (meal.sameTables) SMMeals.applySameTables(model, meal.sameTables);
-}
-// The settings snapshot for the meal in progress, from the tabs as they are now.
-function smSnapshot_(tabs) { return SMMeals.snapshot(SMPanel.state(tabs)); }
 // The working list and its checks, with every hand change, as the shared tabs would show them.
-function smCurrentLists_(tabs) {
-  if (!tabs['SM Seating']) throw new Error('Nobody is seated yet. Sort first, then make the lists.');
-  var model = SMRead.readWorkbook(tabs);
-  smSameTables_(model);
-  var result = SMSeat.checkAgain(model, SMRead.readSeating(tabs['SM Seating']));
+function smCurrentLists_() {
+  var seating = smTab_('SM Seating');
+  if (!seating) throw new Error('Nobody is seated yet. Sort first, then make the lists.');
+  var model = smModel_(), result = SMSeat.checkAgain(model, SMRead.readSeating(seating));
   return { model: model, out: SMOutput.allTabs(model, result, false) };
 }
 
 // Make the lists (or update them): writes the four shared lists into the meal's lists file, made
-// the first time in the signed-in person's Drive. Saves the settings the page sent first.
+// the first time in the signed-in person's Drive. Saves the settings the page changed first.
 function smApiMakeLists_(input) {
-  if (input.settings) { var saved = smDashSave_(input.settings); if (saved.problems.length) return { problems: saved.problems }; }
-  var tabs = smReadTabs_(SM_RESULT_TABS), now = smCurrentLists_(tabs), ev = now.model.event;
-  var meals = SMMeals.read(tabs[SMMeals.TAB]), meal = SMMeals.current(meals, ev);
+  var stop = smSaveFirst_(input);
+  if (stop) return stop;
+  var now = smCurrentLists_(), ev = now.model.event;
+  var meals = SMMeals.read(smTab_(SMMeals.TAB)), meal = SMMeals.current(meals, ev);
   var file = writeListsFile_(meal.listsId, SMMeals.fileName(ev.name, ev.date), SMLists.tabs(now.out));
   meal.listsId = file.id;
   meal.listsUrl = file.url;
   meal.listsMade = smNow_();
   meal.listsBy = smUserEmail_() || 'Someone signed in';
-  meal.seatingKey = SMMeals.fingerprint(tabs['SM Seating']);
+  meal.seatingKey = SMMeals.fingerprint(smTab_('SM Seating'));
   if (meal.status !== SMMeals.SAVED) meal.status = SMMeals.LISTS;
-  meal.settings = smSnapshot_(tabs);
+  meal.settings = smSnapshot_();
   writeMealsTab_(SMMeals.rows(SMMeals.put(meals, meal)));
   var message = (file.created ? 'Made the lists: ' : 'Updated the lists: ') + file.name + '.';
   if (file.lost) message += ' The earlier lists file couldn\'t be opened with this account, so this is a new file. Share it again.';
@@ -4368,17 +4727,19 @@ function smApiMakeLists_(input) {
 // Save this meal to the year: its seats and waiters go into the history tabs (replacing its own
 // earlier rows), and its SM Meals row says Saved. The first call only asks: the answer is
 // { confirm: 'saveToYear', early, replace } and the page sends it again with confirmed: true.
+// The question reads only Event and the history tabs.
 function smApiSaveToYear_(input) {
-  var tabs = smReadTabs_(SM_RESULT_TABS), ev = SMRead.readEvent(tabs['Event']);
-  if (!tabs['SM Seating']) return { stopped: 'Nobody is seated yet. Sort first, then save the meal to the year.' };
+  var ev = SMRead.readEvent(smTab_('Event')), none = { stopped: 'Nobody is seated yet. Sort first, then save the meal to the year.' };
+  if (!smSheet_('SM Seating')) return none;
   if (!input.confirmed) return { confirm: 'saveToYear', early: smToday_() < ev.date, replace: smHistoryHas_(ev.name, ev.date), today: smToday_() };
+  if (!smTab_('SM Seating')) return none;
   var counts = smSaveToHistoryNow_().match(/\d+/g) || [0, 0];
-  var meals = SMMeals.read(tabs[SMMeals.TAB]), meal = SMMeals.current(meals, ev);
+  var meals = SMMeals.read(smTab_(SMMeals.TAB)), meal = SMMeals.current(meals, ev);
   meal.status = SMMeals.SAVED;
   meal.saved = smNow_();
-  meal.settings = smSnapshot_(tabs);
+  meal.settings = smSnapshot_();
   writeMealsTab_(SMMeals.rows(SMMeals.put(meals, meal)));
-  return { message: 'Saved ' + ev.name + ' to the year: ' + counts[0] + ' seats and ' + counts[1] + ' waiters and assistants. The next meal\'s Sort counts them.' };
+  return { message: 'Saved ' + ev.name + ' to the year: ' + SMRead.plural(Number(counts[0]), 'seat') + ' and ' + SMRead.plural(Number(counts[1]), 'waiter or assistant', 'waiters and assistants') + '. The next meal\'s Sort counts them.' };
 }
 
 // New meal: { name, date, from, sameTables, saveFirst, dropCurrent }. from is the meal whose
@@ -4387,9 +4748,9 @@ function smApiSaveToYear_(input) {
 // page says whether to save it first or leave it out; without either, the answer is
 // { confirm: 'unsaved' }. Then Event, Rules and Tables get the new meal's settings, the last
 // meal's SM tabs are removed (its seating is in history, and its lists are in their own file),
-// and SM Meals gets the new meal, in progress.
+// and SM Meals gets the new meal, in progress. "Seat them anyway" choices stay with the old meal.
 function smApiNewMeal_(input) {
-  var tabs = smReadTabs_(SM_RESULT_TABS), ev = SMRead.readEvent(tabs['Event']), meals = SMMeals.read(tabs[SMMeals.TAB]);
+  var tabs = smTabs_(), ev = SMRead.readEvent(tabs['Event']), meals = SMMeals.read(tabs[SMMeals.TAB]);
   var ctx = smMealsContext_(tabs), history = ctx.inHistory, cur = SMMeals.current(meals, ev);
   var curSaved = cur.status === SMMeals.SAVED || !!history[SMMeals.id(cur.name, cur.date)];
   if (tabs['SM Seating'] && !curSaved && !input.saveFirst && !input.dropCurrent) return { confirm: 'unsaved', name: cur.name };
@@ -4401,7 +4762,7 @@ function smApiNewMeal_(input) {
   if (problems.length) return { problems: problems };
 
   // The meal in progress: saved to the year first when asked, and its settings kept either way.
-  cur.settings = smSnapshot_(tabs);
+  cur.settings = smSnapshot_();
   if (willSave) {
     smSaveToHistoryNow_();
     cur.status = SMMeals.SAVED;
@@ -4417,13 +4778,11 @@ function smApiNewMeal_(input) {
     var from = input.from === SMMeals.id(ev.name, ev.date) ? cur : SMMeals.byId(input.from, meals, history);
     snap = from && from.settings;
   } else {
-    var d = SMRead.setupDefaults(), defaults = {};
-    Object.keys(tabs).forEach(function (k) { defaults[k] = tabs[k]; });
-    defaults['Event'] = d['Event']; defaults['Rules'] = d['Rules']; defaults['Tables'] = d['Tables'];
-    snap = SMMeals.snapshot(SMPanel.state(defaults));
+    var d = SMRead.setupDefaults();
+    snap = SMMeals.snapshot(SMPanel.settings({ Event: d['Event'], Rules: d['Rules'], Tables: d['Tables'], Students: tabs['Students'] }, null));
   }
   if (!snap) return { problems: ['The meal to copy settings from has no saved settings. Pick another, or the usual settings.'] };
-  var settings = SMMeals.restore(snap, name, date, SMPanel.state(tabs).tables);
+  var settings = SMMeals.restore(snap, name, date, SMPanel.settings(tabs, null, SMRead.FORM_ORDER).tables);
   var e = SMPanel.edits(tabs, settings);
   if (e.problems.length) return { problems: e.problems };
   SM_SETTINGS_TABS.forEach(function (tab) { setSettings_(tab, e.tabs[tab]); });
@@ -4441,13 +4800,12 @@ function smApiNewMeal_(input) {
 
 // The year view: every meal, waiter fairness by form, and where the data comes from.
 function smApiYear_() {
-  var tabs = smReadTabs_(SM_RESULT_TABS), ev = SMRead.readEvent(tabs['Event']), model = null;
-  try { model = SMRead.readWorkbook(tabs); } catch (e) { model = null; }
-  return { year: SMMeals.year(SMMeals.read(tabs[SMMeals.TAB]), ev, model, smMealsContext_(tabs)) };
+  var tabs = smTabs_(), ev = SMRead.readEvent(tabs['Event']);
+  return { year: SMMeals.year(SMMeals.read(tabs[SMMeals.TAB]), ev, smModelOrNull_(), smMealsContext_(tabs)) };
 }
 // The By table list, as blocks, for the page's Print button.
 function smApiPrintList_() {
-  var now = smCurrentLists_(smReadTabs_(SM_RESULT_TABS)), ev = now.model.event;
+  var now = smCurrentLists_(), ev = now.model.event;
   return { print: { title: ev.name, date: ev.date, tables: SMLists.printBlocks(now.out['SM By table']) } };
 }
 // ======== End of Task 3 ========
@@ -4456,15 +4814,14 @@ function smApiPrintList_() {
 
 // True when Seating history or Waiter history already has rows for this event.
 function smHistoryHas_(eventName, date) {
-  var tabs = smReadTabs_(), ev = SMRead.readEvent(tabs['Event']);
-  var seats = SMRead.readSeatingHistory(tabs['Seating history'], ev), waits = SMRead.readWaiterHistory(tabs['Waiter history'], ev);
+  var ev = SMRead.readEvent(smTab_('Event'));
+  var seats = SMRead.readSeatingHistory(smTab_('Seating history'), ev), waits = SMRead.readWaiterHistory(smTab_('Waiter history'), ev);
   return SMHistory.hasEvent(seats, eventName, date) || SMHistory.hasEvent(waits, eventName, date);
 }
 // Removes an event's rows from both history tabs, after the person agreed to replace them.
 function smRemoveFromHistory_(eventName, date) {
-  var tabs = smReadTabs_();
-  rewriteHistory_('Seating history', SMHistory.withoutEvent('Seating history', tabs['Seating history'], eventName, date));
-  rewriteHistory_('Waiter history', SMHistory.withoutEvent('Waiter history', tabs['Waiter history'], eventName, date));
+  rewriteHistory_('Seating history', SMHistory.withoutEvent('Seating history', smTab_('Seating history'), eventName, date));
+  rewriteHistory_('Waiter history', SMHistory.withoutEvent('Waiter history', smTab_('Waiter history'), eventName, date));
 }
 // Asks before replacing rows of an event already in history. Returns false if the person says no.
 function smAskReplace_(eventName, date) {
@@ -4475,32 +4832,31 @@ function smAskReplace_(eventName, date) {
 
 function smSaveToHistory_() {
   smEnsureSetup_();
-  var ev = SMRead.readEvent(smReadTabs_()['Event']);
+  var ev = SMRead.readEvent(smTab_('Event'));
   if (!smAskReplace_(ev.name, ev.date)) return 'Nothing saved. History still has the earlier rows for ' + ev.name + ' on ' + ev.date + '.';
   return smWithLock_(smSaveToHistoryNow_);
 }
 // Saves SM Seating to the history tabs as this event, replacing any earlier rows for it. Call it
 // inside the lock, after the person said yes to replacing.
 function smSaveToHistoryNow_() {
-  var tabs = smReadTabs_(), ev = SMRead.readEvent(tabs['Event']), seating = SMRead.readSeating(tabs['SM Seating']);
+  var ev = SMRead.readEvent(smTab_('Event')), seating = SMRead.readSeating(smTab_('SM Seating'));
   var rows = SMHistory.rowsToSave(seating, ev.name, ev.date);
   if (smHistoryHas_(ev.name, ev.date)) smRemoveFromHistory_(ev.name, ev.date);
   if (rows.seats.length) appendRows_('Seating history', rows.seats);
   if (rows.waiters.length) appendRows_('Waiter history', rows.waiters);
-  return 'Saved ' + rows.seats.length + ' seats and ' + rows.waiters.length + ' waiters to history. The next Sort will use them.';
+  return 'Saved ' + SMRead.plural(rows.seats.length, 'seat') + ' and ' + SMRead.plural(rows.waiters.length, 'waiter') + ' to history. The next Sort will use them.';
 }
 
 function smAddPastEvent_() {
   smEnsureSetup_();
-  var tabs = smReadTabs_();
-  if (!tabs['Past event']) throw new Error('There is no Past event tab. Paste one past seating list into a tab named Past event, with a Name column (or first and last name columns) and a Table column.');
+  if (!smTab_('Past event')) throw new Error('There is no Past event tab. Paste one past seating list into a tab named Past event, with a Name column (or first and last name columns) and a Table column.');
   var name = smPrompt_('Add a past event to history', 'What was the event called? (for example: Candlelight 2025)');
   if (name === null || name === '') return 'Nothing added. Run it again and type the event\'s name.';
   var dateText = smPrompt_('Add a past event to history', 'What was its date? (YYYY-MM-DD, for example 2025-12-16)');
   if (dateText === null) return 'Nothing added.';
   var date = SMRead.dateKey(dateText);
   if (!date) return 'Nothing added: "' + dateText + '" is not a date like 2025-12-16. Run it again.';
-  var model = SMRead.readWorkbook(tabs), past = SMRead.readPastEvent(tabs['Past event'], model.event);
+  var model = smModel_(), past = SMRead.readPastEvent(smTab_('Past event'), model.event);
   var res = SMHistory.matchPastEvent(past, model.students, model.adults);
   var rows = SMHistory.pastRows(res.matched, name, date);
   if (!smAskReplace_(name, date)) return 'Nothing added. History still has the earlier rows for ' + name + ' on ' + date + '.';
@@ -4519,8 +4875,8 @@ function smMakePracticeData_() {
   var data = SMPractice.make();
   writePracticeTabs_(data);
   smEnsureSetup_();
-  var tabs = smReadTabs_(), ev = SMRead.readEvent(tabs['Event']);
-  if (!SMRead.readSeatingHistory(tabs['Seating history'], ev).length && !SMRead.readWaiterHistory(tabs['Waiter history'], ev).length) {
+  var ev = SMRead.readEvent(smTab_('Event'));
+  if (!SMRead.readSeatingHistory(smTab_('Seating history'), ev).length && !SMRead.readWaiterHistory(smTab_('Waiter history'), ev).length) {
     appendRows_('Seating history', data.history['Seating history'].slice(1));
     appendRows_('Waiter history', data.history['Waiter history'].slice(1));
   }
@@ -4530,6 +4886,8 @@ function smMakePracticeData_() {
 }
 
 // ---------- Write helpers (the only code that writes) ----------
+// Each one tells smChanged_ (or smTabAdded_) which tabs it changed, so the rest of the run reads
+// them again instead of using what it read before.
 
 // Real Google Sheets tabs have a fixed size (1,000 rows and 26 columns when new), and a write past
 // it stops with an error. Adds rows or columns at the end first when a write needs them.
@@ -4543,7 +4901,8 @@ function makeRoom_(s, lastRow, lastColumn) {
 // setValues, bolds the header and any section rows, and freezes the header.
 function writeTab_(name, tab) {
   if (String(name).indexOf('SM ') !== 0 || name === 'SM Run log') throw new Error('writeTab_ only writes SM tabs other than SM Run log, not "' + name + '".');
-  var ss = smBook_(), s = ss.getSheetByName(name) || ss.insertSheet(name);
+  var s = smSheet_(name);
+  if (!s) { s = smBook_().insertSheet(name); smTabAdded_(name, s); }
   var grid = SMOutput.grid(tab.rows);
   s.clearContents();
   s.clearFormats();
@@ -4554,27 +4913,30 @@ function writeTab_(name, tab) {
   var bold = (tab.bold || []).map(function (r) { return 'A' + r + ':' + SMOutput.columnLetter(grid[0].length) + r; });
   if (bold.length) s.getRangeList(bold).setFontWeight('bold');
   s.setFrozenRows(tab.freeze || 1);
+  smChanged_(name);
 }
 
 // Creates a setup tab with its default rows. Does nothing if the tab exists.
 function createTabOnce_(name, rows) {
   if (SM_SETUP_TABS.indexOf(name) < 0) throw new Error('createTabOnce_ only creates setup tabs, not "' + name + '".');
-  var ss = smBook_();
-  if (ss.getSheetByName(name)) return false;
-  var s = ss.insertSheet(name), grid = SMOutput.grid(rows);
+  if (smSheet_(name)) return false;
+  var s = smBook_().insertSheet(name), grid = SMOutput.grid(rows);
+  smTabAdded_(name, s);
   makeRoom_(s, grid.length, grid[0].length);
   s.getRange(1, 1, grid.length, grid[0].length).setValues(grid);
   s.getRangeList(['A1:' + SMOutput.columnLetter(grid[0].length) + '1']).setFontWeight('bold');
   s.setFrozenRows(1);
+  smChanged_(name);
   return true;
 }
 
 // Adds rows at the bottom of a history tab or SM Run log. Creates the tab with its header if missing.
 function appendRows_(name, rows) {
   if (SM_APPEND_TABS.indexOf(name) < 0) throw new Error('appendRows_ only adds to Seating history, Waiter history and SM Run log, not "' + name + '".');
-  var ss = smBook_(), s = ss.getSheetByName(name);
+  var s = smSheet_(name);
   if (!s) {
-    s = ss.insertSheet(name);
+    s = smBook_().insertSheet(name);
+    smTabAdded_(name, s);
     var header = name === 'SM Run log' ? SMOutput.RUN_LOG_HEADERS : SMRead.setupDefaults()[name][0];
     makeRoom_(s, 1, header.length);
     s.getRange(1, 1, 1, header.length).setValues([header]);
@@ -4585,13 +4947,14 @@ function appendRows_(name, rows) {
   var grid = SMOutput.grid(rows), start = s.getLastRow() + 1;
   makeRoom_(s, start + grid.length - 1, grid[0].length);
   s.getRange(start, 1, grid.length, grid[0].length).setValues(grid);
+  smChanged_(name);
 }
 
 // Rewrites a history tab after the person agreed to replace one event's rows. This is the only
 // time history rows are removed.
 function rewriteHistory_(name, rows) {
   if (SM_HISTORY_TABS.indexOf(name) < 0) throw new Error('rewriteHistory_ only rewrites Seating history and Waiter history, not "' + name + '".');
-  var s = smBook_().getSheetByName(name);
+  var s = smSheet_(name);
   if (!s) throw new Error('There is no ' + name + ' tab.');
   var grid = SMOutput.grid(rows);
   s.clearContents();
@@ -4599,47 +4962,58 @@ function rewriteHistory_(name, rows) {
     makeRoom_(s, grid.length, grid[0].length);
     s.getRange(1, 1, grid.length, grid[0].length).setValues(grid);
   }
+  smChanged_(name);
 }
 
 // Sets one value in the Event tab (Seed for Sort again, Season for practice data). Adds the row if missing.
 function setEventValue_(key, value) {
   if (key !== 'Seed' && key !== 'Season') throw new Error('setEventValue_ only sets Seed or Season, not "' + key + '".');
-  var s = smBook_().getSheetByName('Event');
+  var s = smSheet_('Event');
   if (!s) throw new Error('There is no Event tab.');
-  var values = s.getDataRange().getValues(), c = SMRead.columnsOf('Event', values, null);
+  var values = smTab_('Event') || [['']], c = SMRead.columnsOf('Event', values, null);
   for (var i = 1; i < values.length; i++) {
-    if (SMRead.norm(values[i][c.idx.Key]) === SMRead.norm(key)) { s.getRange(i + 1, c.idx.Value + 1).setValue(SMOutput.safeCell(value)); return; }
+    if (SMRead.norm(values[i][c.idx.Key]) === SMRead.norm(key)) {
+      s.getRange(i + 1, c.idx.Value + 1).setValue(SMOutput.safeCell(value));
+      smChanged_('Event');
+      return;
+    }
   }
   makeRoom_(s, values.length + 1, 3);
   s.getRange(values.length + 1, 1, 1, 3).setValues([[key, SMOutput.safeCell(value), '']]);
+  smChanged_('Event');
 }
 
 // Changes single cells, and adds rows at the bottom, in Event, Rules or Tables. Only the dashboard
-// uses it, to save what a person picked there. Cells it isn't told about are left alone.
+// uses it, to save what a person picked there. Cells it isn't told about are left alone. With no
+// cells and no rows it does nothing at all.
 function setSettings_(name, edit) {
   if (SM_SETTINGS_TABS.indexOf(name) < 0) throw new Error('setSettings_ only writes Event, Rules and Tables, not "' + name + '".');
-  var s = smBook_().getSheetByName(name);
+  if (!edit.cells.length && !edit.append.length) return;
+  var s = smSheet_(name);
   if (!s) throw new Error('There is no ' + name + ' tab.');
   edit.cells.forEach(function (c) { s.getRange(c.row, c.col).setValue(SMOutput.safeCell(c.value)); });
-  if (!edit.append.length) return;
-  var grid = SMOutput.grid(edit.append), start = s.getLastRow() + 1;
-  makeRoom_(s, start + grid.length - 1, grid[0].length);
-  s.getRange(start, 1, grid.length, grid[0].length).setValues(grid);
+  if (edit.append.length) {
+    var grid = SMOutput.grid(edit.append), start = s.getLastRow() + 1;
+    makeRoom_(s, start + grid.length - 1, grid[0].length);
+    s.getRange(start, 1, grid.length, grid[0].length).setValues(grid);
+  }
+  smChanged_(name);
 }
 
 // Make practice data's own writer. Refuses unless Students and Faculty are empty, so it can never
 // overwrite real data.
 function writePracticeTabs_(data) {
   if (smHasData_('Students') || smHasData_('Faculty')) throw new Error('Make practice data only runs in a spreadsheet whose Students and Faculty tabs are empty. Make a new blank spreadsheet for practice.');
-  var ss = smBook_();
   SM_PRACTICE_TABS.forEach(function (name) {
-    var s = ss.getSheetByName(name) || ss.insertSheet(name), grid = SMOutput.grid(data.tabs[name]);
+    var s = smSheet_(name), grid = SMOutput.grid(data.tabs[name]);
+    if (!s) { s = smBook_().insertSheet(name); smTabAdded_(name, s); }
     s.clearContents();
     s.clearFormats();
     makeRoom_(s, grid.length, grid[0].length);
     s.getRange(1, 1, grid.length, grid[0].length).setValues(grid);
     s.getRangeList(['A1:' + SMOutput.columnLetter(grid[0].length) + '1']).setFontWeight('bold');
     s.setFrozenRows(1);
+    smChanged_(name);
   });
 }
 
@@ -4650,27 +5024,31 @@ var SM_PEOPLE_TABS = ['Not attending', 'Locked seats'];
 // { addMeal (write a Meal header first), header, rows }. Never touches the rows already there.
 function addPeopleRows_(name, plan) {
   if (SM_PEOPLE_TABS.indexOf(name) < 0) throw new Error('addPeopleRows_ only adds to Not attending and Locked seats, not "' + name + '".');
-  var s = smBook_().getSheetByName(name);
+  var s = smSheet_(name);
   if (!s) throw new Error('There is no ' + name + ' tab. Run any Seated Meals menu item once to create it.');
   if (s.getLastRow() === 0 || plan.addMeal) {
     makeRoom_(s, 1, plan.header.length);
     s.getRange(1, 1, 1, plan.header.length).setValues([plan.header]);
     s.getRangeList(['A1:' + SMOutput.columnLetter(plan.header.length) + '1']).setFontWeight('bold');
+    smChanged_(name);
   }
   if (!plan.rows.length) return;
   var grid = SMOutput.grid(plan.rows), start = s.getLastRow() + 1;
   makeRoom_(s, start + grid.length - 1, grid[0].length);
   s.getRange(start, 1, grid.length, grid[0].length).setValues(grid);
+  smChanged_(name);
 }
 
 // Removes rows (numbers counted from 1, never the header) from Not attending or Locked seats,
 // bottom first so the numbers stay right.
 function removePeopleRows_(name, rowNumbers) {
   if (SM_PEOPLE_TABS.indexOf(name) < 0) throw new Error('removePeopleRows_ only removes from Not attending and Locked seats, not "' + name + '".');
-  var s = smBook_().getSheetByName(name);
+  var s = smSheet_(name);
   if (!s) throw new Error('There is no ' + name + ' tab.');
-  rowNumbers.map(Number).filter(function (n, i, all) { return n > 1 && n <= s.getLastRow() && all.indexOf(n) === i; })
-    .sort(function (a, b) { return b - a; }).forEach(function (n) { s.deleteRow(n); });
+  var rows = rowNumbers.map(Number).filter(function (n, i, all) { return n > 1 && n <= s.getLastRow() && all.indexOf(n) === i; });
+  if (!rows.length) return;
+  rows.sort(function (a, b) { return b - a; }).forEach(function (n) { s.deleteRow(n); });
+  smChanged_(name);
 }
 // ======== End of Task 2 write helpers ========
 
@@ -4680,7 +5058,8 @@ function removePeopleRows_(name, rowNumbers) {
 // Sheets never turns a date or a file ID into something else.
 function writeMealsTab_(rows) {
   if (!rows.length || rows[0].join('|') !== SMMeals.HEADERS.join('|')) throw new Error('writeMealsTab_ only writes SM Meals, with its own columns.');
-  var ss = smBook_(), s = ss.getSheetByName(SMMeals.TAB) || ss.insertSheet(SMMeals.TAB), grid = SMOutput.grid(rows);
+  var s = smSheet_(SMMeals.TAB), grid = SMOutput.grid(rows);
+  if (!s) { s = smBook_().insertSheet(SMMeals.TAB); smTabAdded_(SMMeals.TAB, s); }
   s.clearContents();
   makeRoom_(s, grid.length, grid[0].length);
   var range = s.getRange(1, 1, grid.length, grid[0].length);
@@ -4688,6 +5067,7 @@ function writeMealsTab_(rows) {
   range.setValues(grid);
   s.getRangeList(['A1:' + SMOutput.columnLetter(grid[0].length) + '1']).setFontWeight('bold');
   s.setFrozenRows(1);
+  smChanged_(SMMeals.TAB);
 }
 
 // Makes the meal's lists file, or updates it when fileId opens. Writes only the four shared
@@ -4734,8 +5114,8 @@ function clearMealTabs_() {
   var ss = smBook_();
   SMOutput.TAB_ORDER.forEach(function (name) {
     if (name.indexOf('SM ') !== 0) throw new Error('clearMealTabs_ only removes SM tabs, not "' + name + '".');
-    var s = ss.getSheetByName(name);
-    if (s) ss.deleteSheet(s);
+    var s = smSheet_(name);
+    if (s) { ss.deleteSheet(s); smTabAdded_(name, null); }
   });
 }
 // ======== End of Task 3 write helpers ========
@@ -4790,7 +5170,7 @@ var SM_DASHBOARD_HTML = [
   "  --crimson: #aa182c;        /* text on --white --paper */",
   "  --crimson-dark: #881323;   /* hover and pressed */",
   "  --paper: #f3f2ee;          /* the page, the room map */",
-  "  --white: #ffffff;          /* the sheet. text on --crimson --crimson-dark */",
+  "  --white: #ffffff;          /* the sheet. text on --crimson --crimson-dark --ink */",
   "  --ink: #373737;            /* body text. text on --white --paper --rule-paper */",
   "  --black: #000000;          /* headings and big numbers. text on --white --paper */",
   "  --muted: #625e56;          /* quieter text. text on --white --paper */",
@@ -5050,22 +5430,53 @@ var SM_DASHBOARD_HTML = [
   "textarea.input { height: auto; min-height: 96px; padding: var(--s2) var(--s3); resize: vertical; }",
   ".fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--s4); }",
   "",
-  "/* Switch: a checkbox drawn as a square switch. Off: an open box, the square at the left. On: ink,",
-  "   the square at the right. */",
+  "/* Switch: a checkbox drawn as a square switch, with the word beside it, so on and off differ by",
+  "   shape and word, never by shade alone. On: a crimson track, the knob at the right, \"On\". Off: a",
+  "   white track with a gray edge, the knob at the left, \"Off\". The word comes from the stylesheet,",
+  "   so it changes the moment the switch is clicked; screen readers hear the switch's own state. */",
   ".switch-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4); padding: var(--s3) 0; cursor: pointer; }",
   ".switch-row + .switch-row { border-top: var(--hairline); }",
   ".switch-text small { display: block; color: var(--muted); font-size: var(--text-13); }",
+  ".switch-control { display: inline-flex; align-items: center; gap: var(--s2); flex: none; cursor: pointer; }",
   ".switch {",
-  "  appearance: none; -webkit-appearance: none; flex: none; margin: 3px 0 0;",
-  "  width: 36px; height: 20px; border-radius: var(--corner); border: 1px solid var(--muted); background: var(--white);",
+  "  appearance: none; -webkit-appearance: none; flex: none; margin: 0;",
+  "  width: 40px; height: 22px; border-radius: var(--corner); border: 1px solid var(--muted); background: var(--white);",
   "  position: relative; cursor: pointer; transition: background var(--speed), border-color var(--speed);",
   "}",
   ".switch::after {",
-  "  content: \"\"; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px;",
+  "  content: \"\"; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px;",
   "  background: var(--muted); transition: transform var(--speed), background var(--speed);",
   "}",
-  ".switch:checked { background: var(--black); border-color: var(--black); }",
-  ".switch:checked::after { background: var(--white); transform: translateX(16px); }",
+  ".switch:checked { background: var(--crimson); border-color: var(--crimson); }",
+  ".switch:checked::after { background: var(--white); transform: translateX(18px); }",
+  ".switch:focus-visible { outline: var(--focus); outline-offset: 2px; }",
+  ".switch-word { width: 24px; font-size: var(--text-13); line-height: 1; color: var(--muted); }",
+  ".switch-word::before { content: \"Off\"; }",
+  ".switch:checked + .switch-word { color: var(--black); font-weight: var(--demi); }",
+  ".switch:checked + .switch-word::before { content: \"On\"; }",
+  "",
+  "/* Checkbox: an empty white box with an ink edge; ticked, a crimson box with a white check mark.",
+  "   Used for the who-waits chips and the ticks in a pasted list. */",
+  ".checkbox {",
+  "  appearance: none; -webkit-appearance: none; flex: none; margin: 0; position: relative;",
+  "  width: 18px; height: 18px; border: 1px solid var(--ink); border-radius: var(--corner); background: var(--white); cursor: pointer;",
+  "  transition: background var(--speed), border-color var(--speed);",
+  "}",
+  ".checkbox:checked { background: var(--crimson); border-color: var(--crimson); }",
+  ".checkbox:checked::after {",
+  "  content: \"\"; position: absolute; left: 5px; top: 1px; width: 5px; height: 10px;",
+  "  border: solid var(--white); border-width: 0 2px 2px 0; transform: rotate(45deg);",
+  "}",
+  ".checkbox:focus-visible { outline: var(--focus); outline-offset: 2px; }",
+  "",
+  "/* Radio: an empty round dot with an ink edge; picked, a crimson edge and a filled crimson dot. */",
+  ".radio {",
+  "  appearance: none; -webkit-appearance: none; flex: none; margin: 0; position: relative;",
+  "  width: 18px; height: 18px; border: 1px solid var(--ink); border-radius: 50%; background: var(--white); cursor: pointer;",
+  "}",
+  ".radio:checked { border: 2px solid var(--crimson); }",
+  ".radio:checked::after { content: \"\"; position: absolute; left: 3px; top: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--crimson); }",
+  ".radio:focus-visible { outline: var(--focus); outline-offset: 2px; }",
   "",
   "/* Stepper: minus, the number, plus. */",
   ".stepper-field { display: flex; flex-direction: column; gap: var(--s1); }",
@@ -5079,8 +5490,9 @@ var SM_DASHBOARD_HTML = [
   ".stepper input::-webkit-outer-spin-button, .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }",
   ".steppers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s4); }",
   "",
-  "/* Chip: an on/off box for a form. Off: a light edge and an open square. On: an ink edge and the",
-  "   form's square filled. */",
+  "/* Chip: an on/off box for a form, with a checkbox. Off: a light edge, an empty box and gray words.",
+  "   On: an ink edge, a crimson box with a check mark and black words. The form's square stays",
+  "   filled either way: it says which form, not whether it is on. */",
   ".chips { display: flex; flex-wrap: wrap; gap: var(--s2); }",
   ".chip {",
   "  position: relative; display: inline-flex; align-items: center; gap: var(--s2); height: 36px; padding: 0 var(--s4) 0 var(--s3);",
@@ -5088,11 +5500,10 @@ var SM_DASHBOARD_HTML = [
   "  font-size: var(--text-15); cursor: pointer; user-select: none;",
   "  transition: background var(--speed), border-color var(--speed), color var(--speed);",
   "}",
-  ".chip input { position: absolute; opacity: 0; width: 1px; height: 1px; }",
   ".chip:hover { background: var(--paper); }",
-  ".chip .dot { width: 10px; height: 10px; background: none; border: 1.5px solid var(--tone, var(--muted)); }",
-  ".chip.is-on { border-color: var(--black); color: var(--black); }",
-  ".chip.is-on .dot { background: var(--tone, var(--ink)); }",
+  ".chip .dot { width: 10px; height: 10px; background: var(--tone, var(--ink)); }",
+  ".chip.is-on, .chip:has(.checkbox:checked) { border-color: var(--black); color: var(--black); }",
+  ".chip .checkbox:focus-visible { outline: 0; }",
   ".chip:focus-within { outline: var(--focus); outline-offset: 2px; }",
   ".chip-static { cursor: default; }",
   ".chip-static:hover { background: var(--white); }",
@@ -5124,7 +5535,8 @@ var SM_DASHBOARD_HTML = [
   ".badge.is-quiet::before, .badge.is-info::before { display: none; }",
   ".badge.is-info { color: var(--ink); }",
   "",
-  "/* Choice: a large either-or. The one picked has an ink edge on paper. */",
+  "/* Choice: a large either-or. The one picked has a 2 px crimson edge and a filled dot; the others a",
+  "   light hairline and an empty dot. */",
   ".choices { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }",
   ".choice {",
   "  position: relative; display: flex; flex-direction: column; gap: var(--s1);",
@@ -5132,8 +5544,11 @@ var SM_DASHBOARD_HTML = [
   "  cursor: pointer; background: var(--white); transition: border-color var(--speed), background var(--speed);",
   "}",
   ".choice:hover { border-color: var(--ink); }",
-  ".choice input[type=\"radio\"] { position: absolute; left: var(--s4); top: 19px; margin: 0; width: 16px; height: 16px; accent-color: var(--black); }",
-  ".choice.is-on { border-color: var(--black); background: var(--paper); }",
+  ".choice .radio { position: absolute; left: var(--s4); top: 18px; }",
+  ".choice:focus-within { outline: var(--focus); outline-offset: 2px; }",
+  ".choice .radio:focus-visible { outline: 0; }",
+  ".choice.is-on { border: 2px solid var(--crimson); padding: calc(var(--s4) - 1px); padding-left: 43px; }",
+  ".choice.is-on .radio { left: calc(var(--s4) - 1px); top: 17px; }",
   ".choice-title { font-weight: var(--demi); color: var(--black); }",
   ".choice-hint { color: var(--muted); font-size: var(--text-13); }",
   ".choice .select { margin-top: var(--s2); }",
@@ -5184,6 +5599,8 @@ var SM_DASHBOARD_HTML = [
   ".sk-line { height: 12px; margin: var(--s2) 0; }",
   ".sk-title { height: 14px; width: 30%; margin-bottom: var(--s4); }",
   ".sk-block { height: 120px; }",
+  ".loading-words { display: inline-flex; align-items: center; gap: var(--s2); margin-top: var(--s3); color: var(--muted); font-size: var(--text-13); }",
+  ".loading-words .spin { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.9s linear infinite; }",
   "",
   "/* Side panel: details slide in from the right. White, a hairline edge, ink at 40% behind. */",
   ".scrim { position: fixed; inset: 0; background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity var(--speed); z-index: 40; }",
@@ -5230,8 +5647,9 @@ var SM_DASHBOARD_HTML = [
   "/* ---------- The room map ---------- */",
   "",
   "/* Round tables in their rows, as thin ink circles on paper. The number in the serif, the head",
-  "   count small under it. Not set: a light dashed circle. Selected: crimson. A problem: a small",
-  "   square at the table's upper right. */",
+  "   count small under it. On Set up, a table that is set is a solid ink circle with a white number,",
+  "   and a table not set is a light dashed circle with a gray number. Selected: crimson. A problem:",
+  "   a small square at the table's upper right. */",
   ".room { display: flex; flex-direction: column; gap: var(--s2); background: var(--paper); padding: var(--s4); }",
   ".room-row { display: flex; align-items: center; gap: var(--s3); }",
   ".room-row .row-label { width: 12px; color: var(--muted); text-align: center; flex: none; letter-spacing: 0; }",
@@ -5245,6 +5663,8 @@ var SM_DASHBOARD_HTML = [
   "}",
   ".tbl:hover { background: var(--white); }",
   ".tbl.is-off { border-style: dashed; border-color: var(--faint); color: var(--muted); }",
+  ".tbl.is-set { background: var(--ink); border-color: var(--ink); color: var(--white); }",
+  ".tbl.is-set:hover { background: var(--black); border-color: var(--black); }",
   ".tbl.is-selected, .tbl.is-found, .tbl.is-selected:hover { background: var(--crimson); border-color: var(--crimson); color: var(--white); }",
   ".tbl .count { font-family: var(--sans); font-size: var(--label); line-height: 1.2; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }",
   ".tbl.is-selected .count, .tbl.is-found .count { color: var(--white); }",
@@ -5253,7 +5673,8 @@ var SM_DASHBOARD_HTML = [
   ".tbl .flag.is-bad { background: var(--fail); }",
   ".room-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s5); margin-top: var(--s3); color: var(--muted); font-size: var(--text-13); }",
   ".room-legend span { display: inline-flex; align-items: center; gap: var(--s2); }",
-  ".room-legend i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--ink); display: inline-block; }",
+  ".room-legend i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--ink); display: inline-block; }",
+  ".room-legend i.is-set { background: var(--ink); }",
   ".room-legend i.is-off { border-style: dashed; border-color: var(--faint); }",
   ".room-legend .how { flex-basis: 100%; }",
   "",
@@ -5266,7 +5687,9 @@ var SM_DASHBOARD_HTML = [
   "  transition: opacity var(--speed);",
   "}",
   ".rank-row:first-child { border-top: 0; }",
-  ".rank-row.is-off .rank-text, .rank-row.is-idle .rank-text { color: var(--muted); }",
+  "/* Only an off rule is gray, so gray always means off. A rule that is on but not used by this sort",
+  "   (Split groups, with Mix the forms) keeps ink words; its gray note line says why it waits. */",
+  ".rank-row.is-off .rank-text { color: var(--muted); }",
   ".rank-row.is-dragging { opacity: 0.4; }",
   ".rank-row.is-over::before { content: \"\"; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: var(--crimson); }",
   ".handle {",
@@ -5275,7 +5698,7 @@ var SM_DASHBOARD_HTML = [
   "}",
   ".handle:hover { color: var(--black); background: var(--paper); }",
   ".rank-num { font-family: var(--serif); font-size: var(--display-20); line-height: 1; color: var(--black); text-align: right; font-variant-numeric: lining-nums; }",
-  ".rank-row.is-off .rank-num, .rank-row.is-idle .rank-num { color: var(--muted); }",
+  ".rank-row.is-off .rank-num { color: var(--muted); }",
   ".rank-text { line-height: 1.45; }",
   ".rank-text .why { display: block; color: var(--muted); font-size: var(--text-13); }",
   ".inline-num { width: 48px; height: 30px; padding: 0 var(--s1); margin: 0 var(--s1); text-align: center; border: 1px solid var(--muted); border-radius: var(--corner); font-variant-numeric: tabular-nums; background: var(--white); }",
@@ -5330,7 +5753,6 @@ var SM_DASHBOARD_HTML = [
   ".grow { flex: 1; }",
   ".list-row > .num { font-weight: var(--demi); color: var(--black); }",
   ".big-num { min-width: 40px; font-family: var(--serif); font-size: var(--display-24); font-weight: var(--regular); line-height: 1; color: var(--black); font-variant-numeric: lining-nums tabular-nums; }",
-  ".checkbox { width: 16px; height: 16px; margin: 0; accent-color: var(--black); flex: none; }",
   "label.main { cursor: pointer; }",
   ".select-small { height: 32px; font-size: var(--text-13); padding-top: 0; padding-bottom: 0; width: 170px; }",
   "",
@@ -5384,7 +5806,7 @@ var SM_DASHBOARD_HTML = [
   ".pick { border: var(--hairline); border-radius: var(--corner); padding: var(--s2) var(--s3); margin: 0 0 var(--s3); }",
   ".pick legend { font-weight: var(--demi); color: var(--black); padding: 0 var(--s1); }",
   ".pick-row { display: flex; align-items: flex-start; gap: var(--s2); padding: var(--s1) 0; cursor: pointer; }",
-  ".pick-row input { accent-color: var(--black); }",
+  ".pick-row .radio { margin-top: 2px; }",
   ".pick-text { display: flex; flex-direction: column; }",
   ".pick-row .meta { color: var(--muted); font-size: var(--text-13); }",
   ".nf-row { align-items: flex-start; }",
@@ -5422,7 +5844,7 @@ var SM_DASHBOARD_HTML = [
   ".lists-file { font-family: var(--serif); font-size: var(--display-24); color: var(--black); line-height: 1.15; margin-bottom: var(--s2); }",
   ".radio-list { display: flex; flex-direction: column; gap: var(--s1); margin-top: var(--s2); font-size: var(--text-13); }",
   ".radio-list label { display: flex; gap: var(--s2); align-items: center; cursor: pointer; }",
-  ".radio-list input { accent-color: var(--black); }",
+  "",
   ".nm-fields { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }",
   ".nm-note { margin-bottom: var(--s4); }",
   ".dialog .select { width: 100%; }",
@@ -5478,8 +5900,15 @@ var SM_DASHBOARD_HTML = [
   " *   SM.api('sort', { replace: true }).then(function (answer) { ... });   ask the script",
   " *",
   " * The page talks to the script only through SM.api, which calls SM_api in Main.gs with",
-  " * google.script.run. Every answer carries the whole state, so the page redraws from it.",
+  " * google.script.run. Every answer carries the whole state, so the page redraws from it (a question,",
+  " * confirm, comes without it, since nothing changed).",
   " * Anything that comes from the spreadsheet goes through SM.esc() before it is put on the page.",
+  " *",
+  " * Settings (Dec 10): the page sends only the settings the person changed (SM.changes), with the",
+  " * fingerprint of the tabs it was drawn from (SM.loaded), never the whole set. A page open since",
+  " * before someone changed a setting in the spreadsheet so can't put the old value back: the script",
+  " * saves the person's own changes, keeps everything else, and refuses (stale) when the person",
+  " * changed the same setting, so the page says to reload.",
   " */",
   "var SM = (function () {",
   "  'use strict';",
@@ -5492,11 +5921,15 @@ var SM_DASHBOARD_HTML = [
   "    busy: '',           // the action waiting for the script ('sort', 'shuffle', ...), or ''",
   "    notice: null,       // a message at the top of the screen: { tone: 'bad' or 'warn', lines: [...] }",
   "    saving: 'idle',     // 'idle', 'saving', 'saved' or 'problem'",
+  "    stale: false,       // true when the spreadsheet changed a setting this page was changing",
+  "    loaded: '',         // the fingerprint of the settings tabs the page's settings came from",
   "    where: 'web',       // 'web' (its own tab) or 'dialog' (a box inside the spreadsheet)",
   "    ui: {}",
   "  };",
   "  var actions = {}, changes = {}, inputs = {};",
-  "  var revision = 0, savedRevision = 0, saveTimer = null, saveInFlight = null;",
+  "  // base: the settings as the spreadsheet had them when the page last heard (flat keys, as in",
+  "  // SM.flat), for each setting the person hasn't changed since. Changes are the draft minus base.",
+  "  var base = null, saveTimer = null, saveInFlight = null;",
   "  var WATCHDOG_MS = 45000;",
   "",
   "  // ---------- Small helpers ----------",
@@ -5506,9 +5939,13 @@ var SM_DASHBOARD_HTML = [
   "  function copy(v) { return JSON.parse(JSON.stringify(v)); }",
   "  function plural(n, word, many) { return n + ' ' + (n === 1 ? word : many || word + 's'); }",
   "  // \"346 students · 56 faculty · 46 tables\": numbers first, a middle dot between.",
+  "  // The word for one of a counted thing: a count of 1 says \"1 table\", never \"1 tables\".",
+  "  var ONE = { tables: 'table', students: 'student', seats: 'seat', guests: 'guest', people: 'person', meals: 'meal', waiters: 'waiter', assistants: 'assistant',",
+  "    checks: 'check', rules: 'rule', forms: 'form', rows: 'row', names: 'name', answers: 'answer', moves: 'move', times: 'time' };",
+  "  function label(n, word) { return Number(n) === 1 && ONE[word] ? ONE[word] : word; }",
   "  function stats(parts) {",
   "    return '<p class=\"stats\">' + parts.filter(Boolean).map(function (p) {",
-  "      return typeof p === 'string' ? '<span>' + p + '</span>' : '<span><b>' + esc(p[0]) + '</b> ' + esc(p[1]) + '</span>';",
+  "      return typeof p === 'string' ? '<span>' + p + '</span>' : '<span><b>' + esc(p[0]) + '</b> ' + esc(label(p[0], p[1])) + '</span>';",
   "    }).join('<span class=\"sep\" aria-hidden=\"true\">·</span>') + '</p>';",
   "  }",
   "  // A date written 2026-12-15 as \"Tue, Dec 15\".",
@@ -5550,7 +5987,7 @@ var SM_DASHBOARD_HTML = [
   "  // [number, label] pairs; a part that is null is left out. o: { small: true } for a smaller band.",
   "  function figures(parts, o) {",
   "    return '<ul class=\"figures' + (o && o.small ? ' is-small' : '') + '\">' + parts.filter(Boolean).map(function (p) {",
-  "      return '<li class=\"figure\"><span class=\"figure-num\">' + esc(p[0]) + '</span><span class=\"figure-label\">' + esc(p[1]) + '</span></li>';",
+  "      return '<li class=\"figure\"><span class=\"figure-num\">' + esc(p[0]) + '</span><span class=\"figure-label\">' + esc(label(p[0], p[1])) + '</span></li>';",
   "    }).join('') + '</ul>';",
   "  }",
   "",
@@ -5592,12 +6029,14 @@ var SM_DASHBOARD_HTML = [
   "  };",
   "",
   "  // A button. kind: 'primary' (one per screen), 'secondary' (the default) or 'plain' (text only).",
-  "  // o: { action, kind, size: 'small' or 'large', disabled, busy (shows a spinner), label for",
+  "  // o: { action, kind, size: 'small' or 'large', disabled, busy (shows a spinner and says what is",
+  "  // happening: busyText, or the words for the action on its way in SM.BUSY_WORDS), label for",
   "  // screen readers (aria), id, attrs }.",
   "  SM.ui.button = function (text, o) {",
   "    o = o || {};",
   "    var cls = 'btn' + (o.kind === 'primary' ? ' btn-primary' : o.kind === 'plain' ? ' btn-plain' : '') + (o.size ? ' btn-' + o.size : '');",
-  "    var a = Object.assign({ type: 'button', class: cls, id: o.id, 'data-action': o.action, disabled: o.disabled || o.busy, 'aria-label': o.aria }, o.attrs || {});",
+  "    if (o.busy) text = o.busyText || SM.BUSY_WORDS[SM.busy] || text;",
+  "    var a = Object.assign({ type: 'button', class: cls, id: o.id, 'data-action': o.action, disabled: o.disabled || o.busy, 'aria-label': o.busy ? undefined : o.aria }, o.attrs || {});",
   "    return '<button' + attrs(a) + '>' + (o.busy ? '<span class=\"spin\" aria-hidden=\"true\"></span>' : '') + esc(text) + '</button>';",
   "  };",
   "  // A link that looks like a button (for opening a file or a tab in a new browser tab).",
@@ -5613,11 +6052,14 @@ var SM_DASHBOARD_HTML = [
   "    var head = o.title ? '<div class=\"card-head\"><div><h2>' + esc(o.title) + '</h2>' + (o.hint ? '<p class=\"card-sub\">' + esc(o.hint) + '</p>' : '') + '</div>' + (o.aside || '') + '</div>' : '';",
   "    return '<section' + attrs({ class: 'card' + (o.cls ? ' ' + o.cls : ''), id: o.id, 'aria-label': o.title }) + '>' + head + (o.body || '') + '</section>';",
   "  };",
-  "  // A switch with its label (and a hint). o: { id, label, hint, on, change, attrs }.",
+  "  // A switch with its label (and a hint). o: { id, label, hint, on, change, attrs }. The word \"On\"",
+  "  // or \"Off\" beside it comes from the stylesheet (.switch-word), so it follows the click at once.",
   "  SM.ui.switch = function (o) {",
   "    var input = '<input' + attrs(Object.assign({ type: 'checkbox', role: 'switch', class: 'switch', id: o.id, 'data-change': o.change, checked: !!o.on }, o.attrs || {})) + '>';",
-  "    return '<label class=\"switch-row\"' + attrs({ for: o.id }) + '><span class=\"switch-text\">' + esc(o.label) + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</span>' + input + '</label>';",
+  "    return '<label class=\"switch-row\"' + attrs({ for: o.id }) + '><span class=\"switch-text\">' + esc(o.label) + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</span>' +",
+  "      '<span class=\"switch-control\">' + input + SM.ui.switchWord + '</span></label>';",
   "  };",
+  "  SM.ui.switchWord = '<span class=\"switch-word\" aria-hidden=\"true\"></span>';",
   "  // A number with minus and plus buttons. o: { id, label, value, min, max, change }. The change",
   "  // handler gets the input, whose value is already a whole number within min and max.",
   "  SM.ui.stepper = function (o) {",
@@ -5627,11 +6069,11 @@ var SM_DASHBOARD_HTML = [
   "      '<input' + attrs({ type: 'number', inputmode: 'numeric', id: o.id, value: v, min: o.min, max: o.max, step: 1, 'data-change': o.change, 'data-min': o.min, 'data-max': o.max }) + '>' +",
   "      '<button' + attrs({ type: 'button', 'data-action': 'stepper', 'data-for': o.id, 'data-by': 1, 'aria-label': 'More: ' + o.label, tabindex: -1 }) + '>+</button></div></div>';",
   "  };",
-  "  // An on/off chip. o: { label, on, change, value, form (shows that form's square), attrs }. The",
-  "  // square is filled when the chip is on.",
+  "  // An on/off chip: a checkbox, the form's square and its name. o: { label, on, change, value,",
+  "  // form (shows that form's square), attrs }.",
   "  SM.ui.chip = function (o) {",
   "    var tone = o.form !== undefined ? formTone(o.form) : 0;",
-  "    return '<label class=\"chip' + (o.on ? ' is-on' : '') + '\"><input' + attrs(Object.assign({ type: 'checkbox', 'data-change': o.change, value: o.value, checked: !!o.on }, o.attrs || {})) + '>' +",
+  "    return '<label class=\"chip' + (o.on ? ' is-on' : '') + '\"><input' + attrs(Object.assign({ type: 'checkbox', class: 'checkbox', 'data-change': o.change, value: o.value, checked: !!o.on }, o.attrs || {})) + '>' +",
   "      (tone ? '<span class=\"dot tone-' + tone + '\" aria-hidden=\"true\"></span>' : '') + esc(o.label) + '</label>';",
   "  };",
   "  // A form's name with its square, for lists of people. No form ('Faculty', 'Guests') gets a",
@@ -5644,7 +6086,7 @@ var SM_DASHBOARD_HTML = [
   "  SM.ui.formDot = function (form) { var tone = formTone(form); return '<span class=\"dot' + (tone ? ' tone-' + tone : '') + '\" aria-hidden=\"true\"></span>'; };",
   "  // A large radio choice. o: { name, value, title, hint, on, change, extra (HTML inside the card) }.",
   "  SM.ui.choice = function (o) {",
-  "    return '<label class=\"choice' + (o.on ? ' is-on' : '') + '\"><input' + attrs({ type: 'radio', name: o.name, value: o.value, checked: !!o.on, 'data-change': o.change }) + '>' +",
+  "    return '<label class=\"choice' + (o.on ? ' is-on' : '') + '\"><input' + attrs({ type: 'radio', class: 'radio', name: o.name, value: o.value, checked: !!o.on, 'data-change': o.change }) + '>' +",
   "      '<span class=\"choice-title\">' + esc(o.title) + '</span><span class=\"choice-hint\">' + esc(o.hint) + '</span>' + (o.extra || '') + '</label>';",
   "  };",
   "  // One row of a list. o: { title, meta, lead (HTML before), aside (HTML after), actions (HTML) }.",
@@ -5664,7 +6106,7 @@ var SM_DASHBOARD_HTML = [
   "    var c = counts, out = [];",
   "    if (c.fail) out.push(SM.ui.badge(plural(c.fail, 'check') + (c.fail === 1 ? ' fails' : ' fail'), 'bad'));",
   "    if (c.warning) out.push(SM.ui.badge((c.fail ? c.warning : plural(c.warning, 'check')) + (c.warning === 1 ? ' needs' : ' need') + ' a look', 'warn'));",
-  "    if (!out.length) out.push(SM.ui.badge(c.pass + ' of ' + c.pass + ' checks pass', 'ok'));",
+  "    if (!out.length) out.push(SM.ui.badge(c.pass === 1 ? '1 of 1 check passes' : c.pass + ' of ' + c.pass + ' checks pass', 'ok'));",
   "    return out.join('');",
   "  };",
   "  // A message at the top of a screen or card. o: { tone, lines: [...], actions }. tone is 'bad' or",
@@ -5890,7 +6332,7 @@ var SM_DASHBOARD_HTML = [
   "          var answer;",
   "          try { answer = JSON.parse(json); } catch (e) { done(null); SM.fatal('error', 'The script sent an answer the page couldn\\'t read.'); return; }",
   "          if (answer.noAccess) { done(null); SM.fatal('access', answer.noAccess, answer.email); return; }",
-  "          if (answer.state) take(answer.state);",
+  "          if (answer.state) take(answer.state, answer.saved && input ? input.changes : null);",
   "          done(answer);",
   "        })",
   "        .withFailureHandler(function (err) {",
@@ -5904,19 +6346,114 @@ var SM_DASHBOARD_HTML = [
   "    });",
   "  };",
   "",
-  "  // A new state from the script. The draft follows it unless the person changed something since.",
-  "  function take(state) {",
-  "    SM.state = state;",
-  "    if (!SM.draft || revision === savedRevision) SM.draft = { event: copy(state.event), rules: copy(state.rules), tables: copy(state.tables) };",
+  "  // ---------- The settings: only what the person changed ----------",
+  "",
+  "  // What the button or the top bar says while the script works, in plain words. The times are what",
+  "  // the live spreadsheet takes, more or less.",
+  "  SM.BUSY_WORDS = {",
+  "    load: 'Reading the spreadsheet, about 10 seconds',",
+  "    sort: 'Sorting, about 15 seconds',",
+  "    shuffle: 'Shuffling, about 15 seconds',",
+  "    checkAgain: 'Checking, about 10 seconds',",
+  "    makeLists: 'Making the lists, about 15 seconds',",
+  "    saveToYear: 'Saving to the year, about 10 seconds',",
+  "    printList: 'Getting the list ready, about 10 seconds',",
+  "    newMeal: 'Starting the meal, about 10 seconds',",
+  "    addNotComing: 'Adding, a few seconds',",
+  "    removeNotComing: 'Updating, a few seconds',",
+  "    seatAnyway: 'Saving, a few seconds',",
+  "    move: 'Moving, a few seconds',",
+  "    keep: 'Keeping them here, a few seconds',",
+  "    letGo: 'Letting them go, a few seconds'",
+  "  };",
+  "",
+  "  // The settings as flat keys: event.<name>, rule.<id>.on, rule.<id>.value, rules.order and",
+  "  // table.<number>. The script's copy is SMPanel.flat in core/panel.js; tests/settings.test.cjs",
+  "  // checks the two agree. Forms for waiters and assistants that name every form are null (All),",
+  "  // and are kept in the forms' own order, so the same choice always looks the same.",
+  "  var EVENT_KEYS = ['name', 'date', 'sort', 'togetherBy', 'seats', 'adults', 'waiters', 'assistants', 'waiterForms', 'assistantForms', 'seatNoAnswer', 'seatChorus', 'familyOwnTable'];",
+  "  function flat(s, forms) {",
+  "    var out = {};",
+  "    EVENT_KEYS.forEach(function (k) {",
+  "      var v = s.event[k] === undefined ? null : s.event[k];",
+  "      if (/Forms$/.test(k) && forms && Array.isArray(v)) v = v.length === forms.length && forms.every(function (f) { return v.indexOf(f) >= 0; }) ? null : forms.filter(function (f) { return v.indexOf(f) >= 0; });",
+  "      out['event.' + k] = v;",
+  "    });",
+  "    s.rules.forEach(function (r) { out['rule.' + r.id + '.on'] = !!r.on; out['rule.' + r.id + '.value'] = r.value === undefined ? null : r.value; });",
+  "    out['rules.order'] = s.rules.map(function (r) { return r.id; });",
+  "    s.tables.forEach(function (t) { out['table.' + t.num] = !!t.inUse; });",
+  "    return out;",
   "  }",
+  "  function same(a, b) { return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b); }",
+  "  function formsNow() { return (SM.state && SM.state.choices && SM.state.choices.forms) || []; }",
+  "  // Puts one flat setting into a draft ({ event, rules, tables }).",
+  "  function put(draft, key, value) {",
+  "    var m;",
+  "    if ((m = key.match(/^event\\.(\\w+)$/))) draft.event[m[1]] = copy(value);",
+  "    else if ((m = key.match(/^rule\\.(\\w+)\\.(on|value)$/))) draft.rules.forEach(function (r) { if (r.id === m[1]) r[m[2]] = value; });",
+  "    else if (key === 'rules.order') draft.rules.sort(function (a, b) { return order(value, a.id) - order(value, b.id); });",
+  "    else if ((m = key.match(/^table\\.(\\d+)$/))) draft.tables.forEach(function (t) { if (String(t.num) === m[1]) t.inUse = !!value; });",
+  "  }",
+  "  function order(list, id) { var i = (list || []).indexOf(id); return i < 0 ? 999 : i; }",
+  "  SM.flat = flat;",
+  "",
+  "  // What the person changed on this page and the script hasn't saved yet: { key: { was, now } }.",
+  "  SM.changes = function () {",
+  "    if (!SM.draft || !base) return {};",
+  "    var now = flat(SM.draft, formsNow()), out = {};",
+  "    Object.keys(now).forEach(function (k) { if (Object.prototype.hasOwnProperty.call(base, k) && !same(base[k], now[k])) out[k] = { was: base[k], now: now[k] }; });",
+  "    return out;",
+  "  };",
+  "  SM.unsaved = function () { return Object.keys(SM.changes()).length > 0; };",
+  "",
+  "  // A new state from the script. saved is the changes the script just saved (when it says so).",
+  "  // Each setting the person hasn't changed follows the spreadsheet. One they changed keeps their",
+  "  // value, and what it was before (so the script can still tell if the spreadsheet changed it",
+  "  // too), unless the spreadsheet now says the same. loaded moves on only when nothing the person",
+  "  // changed is out of step with the spreadsheet.",
+  "  function take(state, saved) {",
+  "    SM.state = state;",
+  "    var fresh = flat(state, state.choices && state.choices.forms);",
+  "    if (!SM.draft || !base) {",
+  "      SM.draft = { event: copy(state.event), rules: copy(state.rules), tables: copy(state.tables) };",
+  "      base = fresh;",
+  "      SM.loaded = state.loaded || '';",
+  "      return;",
+  "    }",
+  "    if (saved) Object.keys(saved).forEach(function (k) { if (Object.prototype.hasOwnProperty.call(base, k)) base[k] = copy(saved[k].now); });",
+  "    var mine = flat(SM.draft, state.choices && state.choices.forms), draft = { event: copy(state.event), rules: copy(state.rules), tables: copy(state.tables) }, inStep = true;",
+  "    Object.keys(fresh).forEach(function (k) {",
+  "      var changed = Object.prototype.hasOwnProperty.call(base, k) && Object.prototype.hasOwnProperty.call(mine, k) && !same(base[k], mine[k]);",
+  "      if (changed && !same(mine[k], fresh[k])) {",
+  "        put(draft, k, mine[k]);",
+  "        if (!same(base[k], fresh[k])) inStep = false;",
+  "      } else base[k] = copy(fresh[k]);",
+  "    });",
+  "    Object.keys(base).forEach(function (k) { if (!Object.prototype.hasOwnProperty.call(fresh, k)) delete base[k]; });",
+  "    SM.draft = draft;",
+  "    if (inStep) SM.loaded = state.loaded || '';",
+  "  }",
+  "  // Forgets the person's unsaved changes: the next state is taken as it is.",
+  "  function forget() { SM.draft = null; base = null; SM.stale = false; clearTimeout(saveTimer); }",
+  "",
   "  function showStopped(lines, tone) {",
   "    SM.notice = { tone: tone || 'bad', lines: lines };",
+  "    SM.render();",
+  "  }",
+  "  // The spreadsheet changed a setting this page was changing: nothing was saved. Says so, with a",
+  "  // Reload button, and stops saving until the page is reloaded.",
+  "  function showStale(text) {",
+  "    SM.stale = true;",
+  "    SM.saving = 'problem';",
+  "    clearTimeout(saveTimer);",
+  "    SM.notice = { tone: 'warn', lines: [text], actions: SM.ui.button('Reload', { kind: 'primary', size: 'small', action: 'reload' }) };",
   "    SM.render();",
   "  }",
   "  // Shows what an answer says: problems and stopped at the top of the screen, a message as a toast.",
   "  // Returns true when the action worked.",
   "  SM.answered = function (answer, okText) {",
   "    if (!answer) return false;",
+  "    if (answer.stale) { showStale(answer.stopped); return false; }",
   "    if (answer.problems && answer.problems.length) { showStopped(answer.problems); return false; }",
   "    if (answer.stopped) { showStopped([answer.stopped], answer.busy ? 'warn' : 'bad'); return false; }",
   "    SM.notice = null;",
@@ -5924,73 +6461,62 @@ var SM_DASHBOARD_HTML = [
   "    if (okText !== false && (okText || answer.message)) SM.toast(okText || String(answer.message).split('\\n')[0]);",
   "    return true;",
   "  };",
+  "  // What every action sends besides its own input: the person's changes and where they came from.",
+  "  function withChanges(input) { return Object.assign({ changes: SM.changes(), loaded: SM.loaded }, input || {}); }",
   "",
-  "  // Runs an action that changes the seating (sort, shuffle, check again, ...): saves any change",
-  "  // first, marks the page busy, and draws the answer.",
+  "  // Runs an action that changes the seating (sort, shuffle, check again, ...): waits for a save on",
+  "  // its way, sends any change with it (the script saves it first), marks the page busy, and draws",
+  "  // the answer.",
   "  SM.run = function (action, input) {",
   "    if (SM.busy) return Promise.resolve(null);",
   "    clearTimeout(saveTimer);",
   "    SM.busy = action;",
   "    SM.render();",
-  "    var sent = revision;",
-  "    return SM.api(action, Object.assign({ settings: SM.settings() }, input || {})).then(function (answer) {",
+  "    return (saveInFlight || Promise.resolve()).then(function () {",
+  "      return SM.api(action, withChanges(input));",
+  "    }).then(function (answer) {",
   "      SM.busy = '';",
-  "      // The script saves the settings before it does the action, so a clean answer means saved.",
-  "      if (answer && answer.message !== undefined && !answer.problems && !answer.stopped) { savedRevision = sent; if (revision === sent) take(SM.state); }",
-  "      else if (SM.unsaved()) saveSoon();",
+  "      if (answer && answer.stale) { showStale(answer.stopped); return answer; }",
+  "      if (SM.unsaved() && !SM.stale) saveSoon();",
   "      SM.render();",
   "      return answer;",
   "    });",
   "  };",
   "",
-  "  // ---------- The settings: change, then save a moment later ----------",
-  "",
-  "  // What gets saved: only the choices, in the shape SMPanel.edits checks.",
-  "  SM.settings = function () {",
-  "    var e = SM.draft.event, all = SM.state.choices.forms;",
-  "    function forms(list) { return !list || list.length === all.length ? null : list; }",
-  "    return {",
-  "      event: { name: e.name, date: e.date, sort: e.sort, togetherBy: e.togetherBy, seats: e.seats, adults: e.adults, waiters: e.waiters, assistants: e.assistants,",
-  "        waiterForms: forms(e.waiterForms), assistantForms: forms(e.assistantForms), seatNoAnswer: e.seatNoAnswer, seatChorus: e.seatChorus, familyOwnTable: e.familyOwnTable },",
-  "      rules: SM.draft.rules.map(function (r) { return { id: r.id, on: r.on, value: r.value }; }),",
-  "      tables: SM.draft.tables.map(function (t) { return { num: t.num, inUse: t.inUse }; })",
-  "    };",
-  "  };",
   "  // Changes the draft, redraws, and saves a moment later.",
   "  SM.edit = function (fn) {",
   "    fn(SM.draft);",
-  "    revision++;",
-  "    SM.notice = null;",
+  "    SM.notice = SM.stale ? SM.notice : null;",
   "    SM.render();",
   "    saveSoon();",
   "  };",
   "  function saveSoon() {",
   "    clearTimeout(saveTimer);",
+  "    if (SM.stale) return;",
   "    saveTimer = setTimeout(save, 700);",
   "  }",
   "  function save() {",
-  "    if (saveInFlight) { saveSoon(); return; }",
-  "    var sent = revision;",
+  "    if (SM.stale) return;",
+  "    if (saveInFlight || SM.busy) { saveSoon(); return; }",
+  "    if (!SM.unsaved()) { SM.saving = 'idle'; renderSaveStatus(); return; }",
   "    SM.saving = 'saving';",
   "    renderSaveStatus();",
-  "    saveInFlight = SM.api('saveSettings', { settings: SM.settings() }).then(function (answer) {",
+  "    saveInFlight = SM.api('saveSettings', withChanges()).then(function (answer) {",
   "      saveInFlight = null;",
   "      if (!answer) { SM.saving = 'problem'; renderSaveStatus(); return; }",
+  "      if (answer.stale) { showStale(answer.stopped); return; }",
   "      if (answer.problems && answer.problems.length) { SM.saving = 'problem'; showStopped(answer.problems); return; }",
   "      if (answer.stopped) { SM.saving = 'problem'; showStopped([answer.stopped], answer.busy ? 'warn' : 'bad'); if (answer.busy) saveSoon(); return; }",
-  "      savedRevision = sent;",
   "      SM.saving = 'saved';",
-  "      if (revision === sent) take(SM.state);",
+  "      if (SM.unsaved()) saveSoon();",
   "      SM.render();",
   "    });",
   "  }",
   "  // Saves now if anything is waiting. Resolves when it is saved.",
   "  SM.flush = function () {",
-  "    if (revision === savedRevision && !saveInFlight) return Promise.resolve();",
   "    clearTimeout(saveTimer);",
-  "    return (saveInFlight || Promise.resolve()).then(function () { if (revision !== savedRevision) { save(); return saveInFlight; } });",
+  "    return (saveInFlight || Promise.resolve()).then(function () { if (SM.unsaved() && !SM.stale) { save(); return saveInFlight; } });",
   "  };",
-  "  SM.unsaved = function () { return revision !== savedRevision; };",
   "",
   "  // ---------- Drawing ----------",
   "",
@@ -5998,8 +6524,10 @@ var SM_DASHBOARD_HTML = [
   "    var el = $('save-status');",
   "    if (!el) return;",
   "    var text = { idle: '', saving: 'Saving…', saved: 'Saved', problem: 'Not saved' }[SM.saving] || '';",
+  "    // A move, keep or let go has no button of its own to say so: the top bar does.",
+  "    if (/^(move|keep|letGo|removeNotComing)$/.test(SM.busy)) text = SM.BUSY_WORDS[SM.busy];",
   "    el.textContent = text;",
-  "    el.className = 'save-status' + (SM.saving === 'problem' ? ' is-problem' : '');",
+  "    el.className = 'save-status' + (SM.saving === 'problem' && !SM.busy ? ' is-problem' : '');",
   "  }",
   "",
   "  function mealLabel() {",
@@ -6121,9 +6649,13 @@ var SM_DASHBOARD_HTML = [
   "    $('frame').innerHTML = '<header class=\"topbar\">' + SM.ui.wordmark() + '<span class=\"divider\"></span>' +",
   "      '<div class=\"skeleton\" style=\"width:180px;height:16px\"></div></header><nav class=\"steps\" aria-hidden=\"true\">' +",
   "      ['Set up', 'People', 'Seating', 'Share'].map(function () { return '<span class=\"step\"><span class=\"skeleton\" style=\"width:72px;height:12px\"></span></span>'; }).join('') + '</nav>' +",
-  "      '<main class=\"view\" aria-busy=\"true\"><div class=\"view-head\"><div class=\"skeleton\" style=\"width:240px;height:40px\"></div></div>' + SM.ui.skeleton('page') + '</main>';",
+  "      '<main class=\"view\" aria-busy=\"true\"><div class=\"view-head\"><div class=\"skeleton\" style=\"width:240px;height:40px\"></div>' +",
+  "      '<p class=\"loading-words\" role=\"status\"><span class=\"spin\" aria-hidden=\"true\"></span>' + esc(SM.BUSY_WORDS.load) + '</p></div>' + SM.ui.skeleton('page') + '</main>';",
   "  }",
   "  function start() {",
+  "    forget();",
+  "    SM.notice = null;",
+  "    SM.saving = 'idle';",
   "    shell();",
   "    loading();",
   "    var first = document.body.getAttribute('data-view');",
@@ -6291,11 +6823,11 @@ var SM_DASHBOARD_HTML = [
   "    var short = coming !== null && coming > seats;",
   "    var map = ui.roomMap({",
   "      tables: draft.tables, action: 'toggleTable', pressed: true, label: 'Tables in the dining hall. Press a table to set or clear it.',",
-  "      look: function (t) { return { cls: t.inUse ? 'is-on' : 'is-off', pressed: t.inUse, label: 'Table ' + t.num + (t.inUse ? ', set' : ', not set') }; }",
+  "      look: function (t) { return { cls: t.inUse ? 'is-set' : 'is-off', pressed: t.inUse, label: 'Table ' + t.num + (t.inUse ? ', set' : ', not set') }; }",
   "    });",
-  "    var legend = '<div class=\"room-legend\"><span><i></i>Set</span><span><i class=\"is-off\"></i>Not set</span><span class=\"how\">Click a table to set or clear it, or drag across several.</span></div>';",
+  "    var legend = '<div class=\"room-legend\"><span><i class=\"is-set\"></i>Set: a solid circle</span><span><i class=\"is-off\"></i>Not set: a dashed circle</span><span class=\"how\">Click a table to set or clear it, or drag across several.</span></div>';",
   "    var line = SM.figures([[set.length, set.length === 1 ? 'table' : 'tables'], [seats, 'seats'], coming === null ? null : [coming, 'coming']], { small: true });",
-  "    var warn = short ? ui.notice({ tone: 'warn', lines: ['There are ' + (coming - seats) + ' more people coming than seats. Set more tables, or add seats at each table.'] }) : '';",
+  "    var warn = short ? ui.notice({ tone: 'warn', lines: [(coming - seats === 1 ? 'There is 1 more person' : 'There are ' + (coming - seats) + ' more people') + ' coming than seats. Set more tables, or add seats at each table.'] }) : '';",
   "    return ui.card({ title: 'Tables', body: map + legend + '<div class=\"tables-count\">' + line + '</div>' + (warn ? '<div style=\"margin-top:var(--s4)\">' + warn + '</div>' : '') });",
   "  }",
   "",
@@ -6354,7 +6886,7 @@ var SM_DASHBOARD_HTML = [
   "        '<button type=\"button\" class=\"handle\" id=\"rule-handle-' + esc(r.id) + '\" data-rule=\"' + i + '\" draggable=\"true\" aria-label=\"Move rule ' + (i + 1) + ': ' + esc(r.text) + '. Use the up and down arrow keys.\">' + SM.icons.grip + '</button>' +",
   "        '<span class=\"rank-num\">' + (i + 1) + '</span>' +",
   "        '<span class=\"rank-text\">' + text + (why ? '<span class=\"why\">' + esc(why) + '</span>' : '') + '</span>' +",
-  "        '<input type=\"checkbox\" role=\"switch\" class=\"switch\" id=\"rule-on-' + esc(r.id) + '\" data-change=\"ruleOn\" data-rule=\"' + i + '\"' + (r.on ? ' checked' : '') + ' aria-label=\"Use this rule: ' + esc(r.text) + '\"></li>';",
+  "        '<label class=\"switch-control\"><input type=\"checkbox\" role=\"switch\" class=\"switch\" id=\"rule-on-' + esc(r.id) + '\" data-change=\"ruleOn\" data-rule=\"' + i + '\"' + (r.on ? ' checked' : '') + ' aria-label=\"Use this rule: ' + esc(r.text) + '\">' + SM.ui.switchWord + '</label></li>';",
   "    }).join('');",
   "    return ui.card({",
   "      title: 'Rules, most important first',",
@@ -6457,7 +6989,7 @@ var SM_DASHBOARD_HTML = [
   "      drag.moved = true;",
   "      drag.nums.forEach(function (k) {",
   "        var b = room.querySelector('[data-table=\"' + k + '\"]');",
-  "        if (b) { b.classList.toggle('is-on', drag.on); b.classList.toggle('is-off', !drag.on); }",
+  "        if (b) { b.classList.toggle('is-set', drag.on); b.classList.toggle('is-off', !drag.on); }",
   "      });",
   "    });",
   "    function finish() {",
@@ -6522,11 +7054,11 @@ var SM_DASHBOARD_HTML = [
   "}());",
   "/*",
   " * People: who's coming, who is set aside and why, Not coming to this meal (type a name or paste a",
-  " * list), and the faculty answers.",
+  " * list), the faculty who wrote they won't be at this meal, and the faculty answers.",
   " *",
   " * The script sends state.attendance (SMAttendance.summary in core/attendance.js) and",
   " * state.directory (every student and faculty member's name, for suggestions as someone types).",
-  " * Changes go through SM_api: addNotComing, removeNotComing and matchList (Task 2 in Main.gs).",
+  " * Changes go through SM_api: addNotComing, removeNotComing, matchList and seatAnyway (Main.gs).",
   " */",
   "(function () {",
   "  'use strict';",
@@ -6547,6 +7079,7 @@ var SM_DASHBOARD_HTML = [
   "      (c.guests ? '<li class=\"list-row\">' + ui.kindChip('Guests') + '<span class=\"grow\"></span><span class=\"num\">' + esc(c.guests) + '</span></li>' : '') + '</ul>';",
   "    var aside = [];",
   "    if (s.notComing) aside.push([s.notComing, 'not coming to this meal', 'Listed below, with each reason.']);",
+  "    if (s.away) aside.push([s.away, 'faculty who wrote they won\\'t be here', 'Listed under \"Not coming, from what they wrote\", with their words.']);",
   "    if (s.chorus) aside.push([s.chorus, 'Festival Chorus faculty', 'They eat early, so they aren\\'t seated. Set up has the switch.']);",
   "    if (s.otherSeasons) aside.push([s.otherSeasons, SM.plural(s.otherSeasons, 'student').replace(/^\\d+ /, '') + ' only in other seasons', 'Not in ' + s.season + ', so not seated. They are listed in SM Needs you.']);",
   "    var setAside = aside.length ? '<h3 class=\"subhead\">Set aside</h3><ul class=\"list\">' + aside.map(function (x) {",
@@ -6583,6 +7116,27 @@ var SM_DASHBOARD_HTML = [
   "      title: 'Not coming to ' + (a.meal || 'this meal'),",
   "      aside: ui.button('Paste a list', { action: 'pasteOpen', size: 'small' }),",
   "      body: addOne() + '<div class=\"nc-list\">' + rows + '</div>'",
+  "    });",
+  "  }",
+  "",
+  "  // Faculty who answered Yes for the year but wrote, in this answer or an earlier one, that they",
+  "  // won't be at this meal. They are left out unless someone seats them anyway; the choice holds",
+  "  // for this meal only.",
+  "  function awayCard(a) {",
+  "    if (!a.away || !a.away.length) return '';",
+  "    var rows = a.away.map(function (x) {",
+  "      var when = x.earlier ? ' · in an earlier answer' + (x.earlier === true ? '' : ', ' + SM.niceDate(x.earlier, true)) : '';",
+  "      var meta = '\"' + x.note + '\"' + when;",
+  "      var action = x.seated",
+  "        ? ui.badge('Seated anyway', 'quiet') + ui.button('Leave them out', { size: 'small', kind: 'plain', action: 'leaveOut', disabled: !!SM.busy, busy: SM.busy === 'seatAnyway' && busyId === x.id, attrs: { 'data-id': x.id }, aria: 'Leave ' + x.name + ' out of this meal again' })",
+  "        : ui.button('Seat them anyway', { size: 'small', action: 'seatAnyway', disabled: !!SM.busy, busy: SM.busy === 'seatAnyway' && busyId === x.id, attrs: { 'data-id': x.id }, aria: 'Seat ' + x.name + ' at this meal anyway' });",
+  "      return '<li class=\"list-row\">' + ui.kindChip('Faculty') + '<div class=\"main\"><div class=\"title\">' + esc(x.name) + '</div><div class=\"meta\">' + esc(meta) + '</div></div>' +",
+  "        '<div class=\"aside\">' + action + '</div></li>';",
+  "    }).join('');",
+  "    return ui.card({",
+  "      title: 'Not coming, from what they wrote',",
+  "      hint: 'They answered the faculty form but wrote that they won\\'t be at this meal, so they aren\\'t seated. If that\\'s wrong, seat them anyway. The next meal leaves them out again.',",
+  "      body: '<ul class=\"list\">' + rows + '</ul>'",
   "    });",
   "  }",
   "",
@@ -6623,10 +7177,24 @@ var SM_DASHBOARD_HTML = [
   "      if (!p || !a) {",
   "        return head + '<div class=\"card\">' + ui.empty({ title: 'No students yet', body: 'Add the student list to the spreadsheet as a tab named Students, and the faculty answers as a tab named Faculty. Then reload this page.' }) + '</div>';",
   "      }",
-  "      return head + '<div class=\"grid-2\"><div class=\"stack\">' + notComingCard(a) + '</div><div class=\"stack\">' + comingCard(a) + facultyCard(a) + '</div></div>' +",
+  "      return head + '<div class=\"grid-2\"><div class=\"stack\">' + notComingCard(a) + awayCard(a) + '</div><div class=\"stack\">' + comingCard(a) + facultyCard(a) + '</div></div>' +",
   "        '<div class=\"view-foot\">' + ui.button('Next: Seating', { kind: 'primary', action: 'go', attrs: { 'data-view': 'seating' } }) + '</div>';",
   "    }",
   "  });",
+  "",
+  "  // ---------- Seat them anyway, or leave them out again ----------",
+  "",
+  "  var busyId = '';",
+  "  function seatAnyway(el, seat) {",
+  "    var id = el.getAttribute('data-id');",
+  "    busyId = id;",
+  "    SM.run('seatAnyway', { id: id, seat: seat }).then(function (answer) {",
+  "      busyId = '';",
+  "      SM.answered(answer);",
+  "    });",
+  "  }",
+  "  SM.on('seatAnyway', function (el) { seatAnyway(el, true); });",
+  "  SM.on('leaveOut', function (el) { seatAnyway(el, false); });",
   "",
   "  // ---------- Add one person ----------",
   "",
@@ -6696,7 +7264,7 @@ var SM_DASHBOARD_HTML = [
   "      html += '<h3 class=\"subhead\">More than one match: pick who they meant</h3>' + r.ambiguous.map(function (x, i) {",
   "        return '<fieldset class=\"pick\"><legend>' + esc(x.typed) + '</legend>' + x.choices.concat([{ id: '', name: 'Nobody: skip this line', what: '' }]).map(function (c, j) {",
   "          var id = 'amb-' + i + '-' + j;",
-  "          return '<label class=\"pick-row\" for=\"' + id + '\"><input type=\"radio\" name=\"amb-' + i + '\" id=\"' + id + '\" value=\"' + esc(c.id) + '\" data-change=\"pastePick\" data-line=\"a' + i + '\"' + ((paste.picks['a' + i] || '') === c.id ? ' checked' : '') + '>' +",
+  "          return '<label class=\"pick-row\" for=\"' + id + '\"><input type=\"radio\" class=\"radio\" name=\"amb-' + i + '\" id=\"' + id + '\" value=\"' + esc(c.id) + '\" data-change=\"pastePick\" data-line=\"a' + i + '\"' + ((paste.picks['a' + i] || '') === c.id ? ' checked' : '') + '>' +",
   "            '<span class=\"pick-text\"><span>' + esc(c.name) + '</span>' + (c.what || c.email ? '<span class=\"meta\">' + esc([c.what, c.email].filter(Boolean).join(' · ')) + '</span>' : '') + '</span></label>';",
   "        }).join('') + '</fieldset>';",
   "      }).join('');",
@@ -6823,7 +7391,7 @@ var SM_DASHBOARD_HTML = [
   "    var flag = n > t.seats ? 'bad' : !seated.faculty ? 'warn' : flags[String(t.num)] || '';",
   "    var found1 = found && String(found.table) === String(t.num);",
   "    return { cls: 'is-on' + (found1 ? ' is-found' : ''), count: n, flag: flag,",
-  "      label: 'Table ' + t.num + ', ' + SM.plural(n, 'person', 'people') + ' at ' + t.seats + ' seats' + (flag === 'bad' ? ', more than its seats' : !seated.faculty ? ', no faculty' : flag ? ', a check needs a look' : '') + (found1 ? ', ' + found.name + ' sits here' : '') };",
+  "      label: 'Table ' + t.num + ', ' + SM.plural(n, 'person', 'people') + ' at ' + SM.plural(t.seats, 'seat') + (flag === 'bad' ? ', more than its seats' : !seated.faculty ? ', no faculty' : flag ? ', a check needs a look' : '') + (found1 ? ', ' + found.name + ' sits here' : '') };",
   "  }",
   "",
   "  // ---------- Before the first Sort ----------",
@@ -6880,7 +7448,7 @@ var SM_DASHBOARD_HTML = [
   "        '<span class=\"main\"><span class=\"title\">' + esc(r.rule) + '</span></span><span class=\"aside result is-' + tone(r.result) + '\">' + esc(word(r.result)) + '</span>' + SM.icons.chevron + '</button></li>';",
   "    };",
   "    var body = open.length ? '<ul class=\"list\">' + open.map(item).join('') + '</ul>' : '<p class=\"muted\">Every check passes.</p>';",
-  "    body += '<details class=\"more\"><summary class=\"btn btn-plain btn-small\">All ' + checked.length + ' checks' + SM.icons.chevron + '</summary><ul class=\"list\">' + checked.map(item).join('') + '</ul>' +",
+  "    body += '<details class=\"more\"><summary class=\"btn btn-plain btn-small\">' + (checked.length === 1 ? 'The 1 check' : 'All ' + checked.length + ' checks') + SM.icons.chevron + '</summary><ul class=\"list\">' + checked.map(item).join('') + '</ul>' +",
   "      (off ? '<p class=\"muted small\">' + (off === 1 ? '1 rule is' : off + ' rules are') + ' off, or not used for this kind of meal, so ' + (off === 1 ? 'it isn\\'t' : 'they aren\\'t') + ' checked.</p>' : '') + '</details>';",
   "    return ui.card({ title: 'Checks', body: body });",
   "  }",
@@ -6890,6 +7458,8 @@ var SM_DASHBOARD_HTML = [
   "    var text = (n[2] || '') + ' ' + (n[0] || '');",
   "    var who = (SM.state.directory || []).filter(function (p) { return p.name === n[1]; });",
   "    if (/add them to Not attending/i.test(text) && who.length === 1) return ui.button('Not coming', { size: 'small', action: 'needNotComing', attrs: { 'data-id': who[0].id } });",
+  "    // Left out because of what they wrote: People has \"Seat them anyway\".",
+  "    if (/^Left out: wrote/.test(n[2] || '')) return ui.button('Open People', { size: 'small', action: 'go', attrs: { 'data-view': 'people' } });",
   "    if (/faculty form|Faculty list|Colleague|guest/i.test(text)) return ui.tabLink('Faculty', 'Open answers', { size: 'small' });",
   "    if (/No faculty at this table/i.test(text)) return ui.button('Open table', { size: 'small', action: 'openTable', attrs: { 'data-table': String(n[1]).replace(/\\D+/g, '') } });",
   "    return '';",
@@ -6957,7 +7527,7 @@ var SM_DASHBOARD_HTML = [
   "        '<h3 class=\"subhead\">Students</h3><ul class=\"list\">' + students.map(personRow).join('') + '</ul>';",
   "    }",
   "    var n = everyone.length;",
-  "    SM.panel.open({ key: 'table-' + num, title: 'Table ' + num, sub: n + ' of ' + t.seats + ' seats' + (n > t.seats ? ' · ' + (n - t.seats) + ' too many' : '') + (t.row ? ' · row ' + t.row : ''), body: body });",
+  "    SM.panel.open({ key: 'table-' + num, title: 'Table ' + num, sub: n + ' of ' + SM.plural(t.seats, 'seat') + (n > t.seats ? ' · ' + (n - t.seats) + ' too many' : '') + (t.row ? ' · row ' + t.row : ''), body: body });",
   "  }",
   "  function checkPanel(i) {",
   "    var r = SM.state.last.check[i];",
@@ -7104,8 +7674,8 @@ var SM_DASHBOARD_HTML = [
   "    }",
   "    var stale = meal.stale ? ui.notice({ tone: 'warn', lines: ['The seating changed after these lists were made. Update them.'] }) : '';",
   "    var buttons = '<div class=\"row-gap\" style=\"margin-top:var(--s4)\">' +",
-  "      (meal.stale ? ui.button('Update the lists', { kind: 'primary', action: 'makeLists', busy: busy, disabled: !!SM.busy }) + ui.linkButton('Open', meal.listsUrl)",
-  "        : ui.linkButton('Open', meal.listsUrl, { kind: meal.saved ? 'secondary' : 'primary' }) + ui.button('Update the lists', { action: 'makeLists', busy: busy, disabled: !!SM.busy })) +",
+  "      (meal.stale ? ui.button('Update the lists', { kind: 'primary', action: 'makeLists', busy: busy, busyText: 'Updating the lists, about 15 seconds', disabled: !!SM.busy }) + ui.linkButton('Open', meal.listsUrl)",
+  "        : ui.linkButton('Open', meal.listsUrl, { kind: meal.saved ? 'secondary' : 'primary' }) + ui.button('Update the lists', { action: 'makeLists', busy: busy, busyText: 'Updating the lists, about 15 seconds', disabled: !!SM.busy })) +",
   "      ui.button('Copy link', { kind: 'plain', action: 'copyListsLink' }) + '</div>';",
   "    return ui.card({",
   "      title: 'The lists', aside: meal.stale ? ui.badge('Out of date', 'warn') : ui.badge('Ready', 'ok'),",
@@ -7273,9 +7843,9 @@ var SM_DASHBOARD_HTML = [
   "    if (!s) return ui.card({ title: 'Where the data comes from', body: '<p class=\"muted\">The student list can\\'t be read yet. Set up says what is missing.</p>' });",
   "    function row(title, meta, tab) { return ui.row({ title: title, meta: meta, actions: ui.tabLink(tab, 'Open the tab', { size: 'small' }) }); }",
   "    var list = [",
-  "      row('Students', s.students.count + ' students · ' + s.students.season + (s.students.setAside ? ' · ' + s.students.setAside + ' from other seasons set aside' : '') + ' · updates on its own', s.students.tab),",
-  "      row('Faculty answers', s.faculty.count + ' answers' + (s.faculty.newest ? ' · newest ' + SM.niceDate(s.faculty.newest) : ''), s.faculty.tab),",
-  "      row('Faculty list', s.facultyList.has ? s.facultyList.count + ' people' : 'Missing. With it, the tool knows full names for colleague requests and who hasn\\'t answered.', s.facultyList.tab),",
+  "      row('Students', SM.plural(s.students.count, 'student') + ' · ' + s.students.season + (s.students.setAside ? ' · ' + s.students.setAside + ' from other seasons set aside' : '') + ' · updates on its own', s.students.tab),",
+  "      row('Faculty answers', SM.plural(s.faculty.count, 'answer') + (s.faculty.newest ? ' · newest ' + SM.niceDate(s.faculty.newest) : ''), s.faculty.tab),",
+  "      row('Faculty list', s.facultyList.has ? SM.plural(s.facultyList.count, 'person', 'people') : 'Missing. With it, the tool knows full names for colleague requests and who hasn\\'t answered.', s.facultyList.tab),",
   "      row('Meals in history', SM.plural(s.history.meals, 'meal') + ' · their seats and waiters count toward fairness', s.history.tab)",
   "    ];",
   "    return ui.card({ title: 'Where the data comes from', body: '<ul class=\"list\">' + list.join('') + '</ul>' });",
@@ -7354,8 +7924,8 @@ var SM_DASHBOARD_HTML = [
   "    if (unsaved) {",
   "      var keep = o.keep !== 'drop';",
   "      body += '<div class=\"notice is-warn\" role=\"status\">' + ui.dot('warn') + '<div class=\"body\"><p>' + esc(meal.name) + ' isn\\'t saved to the year yet.</p>' +",
-  "        '<div class=\"radio-list\"><label><input type=\"radio\" name=\"nm-keep\" value=\"save\"' + (keep ? ' checked' : '') + '> Save it to the year first, so its waiters and tablemates count</label>' +",
-  "        '<label><input type=\"radio\" name=\"nm-keep\" value=\"drop\"' + (keep ? '' : ' checked') + '> Start without saving it (its seating is left out of the year)</label></div></div></div>';",
+  "        '<div class=\"radio-list\"><label><input type=\"radio\" class=\"radio\" name=\"nm-keep\" value=\"save\"' + (keep ? ' checked' : '') + '> Save it to the year first, so its waiters and tablemates count</label>' +",
+  "        '<label><input type=\"radio\" class=\"radio\" name=\"nm-keep\" value=\"drop\"' + (keep ? '' : ' checked') + '> Start without saving it (its seating is left out of the year)</label></div></div></div>';",
   "    }",
   "    // People on Not coming for every meal stay off the new meal too. Rows typed before the Meal",
   "    // column existed count as every meal, so a list made for one dinner can linger.",

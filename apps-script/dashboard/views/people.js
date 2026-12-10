@@ -1,10 +1,10 @@
 /*
  * People: who's coming, who is set aside and why, Not coming to this meal (type a name or paste a
- * list), and the faculty answers.
+ * list), the faculty who wrote they won't be at this meal, and the faculty answers.
  *
  * The script sends state.attendance (SMAttendance.summary in core/attendance.js) and
  * state.directory (every student and faculty member's name, for suggestions as someone types).
- * Changes go through SM_api: addNotComing, removeNotComing and matchList (Task 2 in Main.gs).
+ * Changes go through SM_api: addNotComing, removeNotComing, matchList and seatAnyway (Main.gs).
  */
 (function () {
   'use strict';
@@ -25,6 +25,7 @@
       (c.guests ? '<li class="list-row">' + ui.kindChip('Guests') + '<span class="grow"></span><span class="num">' + esc(c.guests) + '</span></li>' : '') + '</ul>';
     var aside = [];
     if (s.notComing) aside.push([s.notComing, 'not coming to this meal', 'Listed below, with each reason.']);
+    if (s.away) aside.push([s.away, 'faculty who wrote they won\'t be here', 'Listed under "Not coming, from what they wrote", with their words.']);
     if (s.chorus) aside.push([s.chorus, 'Festival Chorus faculty', 'They eat early, so they aren\'t seated. Set up has the switch.']);
     if (s.otherSeasons) aside.push([s.otherSeasons, SM.plural(s.otherSeasons, 'student').replace(/^\d+ /, '') + ' only in other seasons', 'Not in ' + s.season + ', so not seated. They are listed in SM Needs you.']);
     var setAside = aside.length ? '<h3 class="subhead">Set aside</h3><ul class="list">' + aside.map(function (x) {
@@ -61,6 +62,27 @@
       title: 'Not coming to ' + (a.meal || 'this meal'),
       aside: ui.button('Paste a list', { action: 'pasteOpen', size: 'small' }),
       body: addOne() + '<div class="nc-list">' + rows + '</div>'
+    });
+  }
+
+  // Faculty who answered Yes for the year but wrote, in this answer or an earlier one, that they
+  // won't be at this meal. They are left out unless someone seats them anyway; the choice holds
+  // for this meal only.
+  function awayCard(a) {
+    if (!a.away || !a.away.length) return '';
+    var rows = a.away.map(function (x) {
+      var when = x.earlier ? ' · in an earlier answer' + (x.earlier === true ? '' : ', ' + SM.niceDate(x.earlier, true)) : '';
+      var meta = '"' + x.note + '"' + when;
+      var action = x.seated
+        ? ui.badge('Seated anyway', 'quiet') + ui.button('Leave them out', { size: 'small', kind: 'plain', action: 'leaveOut', disabled: !!SM.busy, busy: SM.busy === 'seatAnyway' && busyId === x.id, attrs: { 'data-id': x.id }, aria: 'Leave ' + x.name + ' out of this meal again' })
+        : ui.button('Seat them anyway', { size: 'small', action: 'seatAnyway', disabled: !!SM.busy, busy: SM.busy === 'seatAnyway' && busyId === x.id, attrs: { 'data-id': x.id }, aria: 'Seat ' + x.name + ' at this meal anyway' });
+      return '<li class="list-row">' + ui.kindChip('Faculty') + '<div class="main"><div class="title">' + esc(x.name) + '</div><div class="meta">' + esc(meta) + '</div></div>' +
+        '<div class="aside">' + action + '</div></li>';
+    }).join('');
+    return ui.card({
+      title: 'Not coming, from what they wrote',
+      hint: 'They answered the faculty form but wrote that they won\'t be at this meal, so they aren\'t seated. If that\'s wrong, seat them anyway. The next meal leaves them out again.',
+      body: '<ul class="list">' + rows + '</ul>'
     });
   }
 
@@ -101,10 +123,24 @@
       if (!p || !a) {
         return head + '<div class="card">' + ui.empty({ title: 'No students yet', body: 'Add the student list to the spreadsheet as a tab named Students, and the faculty answers as a tab named Faculty. Then reload this page.' }) + '</div>';
       }
-      return head + '<div class="grid-2"><div class="stack">' + notComingCard(a) + '</div><div class="stack">' + comingCard(a) + facultyCard(a) + '</div></div>' +
+      return head + '<div class="grid-2"><div class="stack">' + notComingCard(a) + awayCard(a) + '</div><div class="stack">' + comingCard(a) + facultyCard(a) + '</div></div>' +
         '<div class="view-foot">' + ui.button('Next: Seating', { kind: 'primary', action: 'go', attrs: { 'data-view': 'seating' } }) + '</div>';
     }
   });
+
+  // ---------- Seat them anyway, or leave them out again ----------
+
+  var busyId = '';
+  function seatAnyway(el, seat) {
+    var id = el.getAttribute('data-id');
+    busyId = id;
+    SM.run('seatAnyway', { id: id, seat: seat }).then(function (answer) {
+      busyId = '';
+      SM.answered(answer);
+    });
+  }
+  SM.on('seatAnyway', function (el) { seatAnyway(el, true); });
+  SM.on('leaveOut', function (el) { seatAnyway(el, false); });
 
   // ---------- Add one person ----------
 
@@ -174,7 +210,7 @@
       html += '<h3 class="subhead">More than one match: pick who they meant</h3>' + r.ambiguous.map(function (x, i) {
         return '<fieldset class="pick"><legend>' + esc(x.typed) + '</legend>' + x.choices.concat([{ id: '', name: 'Nobody: skip this line', what: '' }]).map(function (c, j) {
           var id = 'amb-' + i + '-' + j;
-          return '<label class="pick-row" for="' + id + '"><input type="radio" name="amb-' + i + '" id="' + id + '" value="' + esc(c.id) + '" data-change="pastePick" data-line="a' + i + '"' + ((paste.picks['a' + i] || '') === c.id ? ' checked' : '') + '>' +
+          return '<label class="pick-row" for="' + id + '"><input type="radio" class="radio" name="amb-' + i + '" id="' + id + '" value="' + esc(c.id) + '" data-change="pastePick" data-line="a' + i + '"' + ((paste.picks['a' + i] || '') === c.id ? ' checked' : '') + '>' +
             '<span class="pick-text"><span>' + esc(c.name) + '</span>' + (c.what || c.email ? '<span class="meta">' + esc([c.what, c.email].filter(Boolean).join(' · ')) + '</span>' : '') + '</span></label>';
         }).join('') + '</fieldset>';
       }).join('');

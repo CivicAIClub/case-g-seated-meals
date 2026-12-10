@@ -7,13 +7,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadBundle } = require('./helpers/fake-spreadsheet.cjs');
+const { settingsOf, sent } = require('./helpers/page.cjs');
 
 const URL = 'https://script.example.org/macros/s/practice/exec';
 const KEY = 'SM_SPREADSHEET_ID';
 
-function settingsOf(state) {
-  return { event: Object.assign({}, state.event), rules: state.rules.map(r => ({ id: r.id, on: r.on, value: r.value })), tables: state.tables.map(t => ({ num: t.num, inUse: t.inUse })) };
-}
 // Practice tabs, made the usual way (the menu, in the spreadsheet), to start a web app bundle with.
 function practiceTabs() {
   const b = loadBundle();
@@ -40,7 +38,7 @@ test('the web app opens the saved spreadsheet and Sort works through SM_api', ()
   assert.equal(r.state.book.url, 'https://sheets.example.org/d/practice-book-1/edit');
   assert.equal(r.state.people.students, 325);
 
-  r = b.api('sort', { settings: settingsOf(r.state), note: 'from its own tab' });
+  r = b.api('sort', sent(r.state, null, { note: 'from its own tab' }));
   assert.equal(r.stopped, undefined, r.stopped);
   assert.match(r.message, /^Seated 325 students and \d+ faculty at 46 tables\./);
   assert.equal(b.sheet('SM Run log').rows()[1][1], 'tester@example.org · from its own tab', 'the run log says who, from their Google sign-in');
@@ -48,7 +46,7 @@ test('the web app opens the saved spreadsheet and Sort works through SM_api', ()
   assert.equal(b.lock.taken > 0 && !b.lock.held, true, 'the sort took the lock and let it go');
   assert.deepEqual([...b.properties.keys()], [KEY], 'the spreadsheet\'s ID is the only Script Property');
 
-  r = b.api('checkAgain', { settings: settingsOf(r.state) });
+  r = b.api('checkAgain', sent(r.state));
   assert.match(r.message, /^Checked: 0 failures/);
 });
 
@@ -71,7 +69,7 @@ test('someone the spreadsheet isn\'t shared with gets the access page, and nothi
   assert.ok(!/Seated 325|Candlelight/.test(html.replace(/<script[\s\S]*<\/script>/g, '')), 'no names or settings in the page');
 
   for (const action of ['load', 'sort', 'saveSettings']) {
-    const r = b.api(action, { settings: {} });
+    const r = b.api(action, { changes: {} });
     assert.deepEqual(Object.keys(r).sort(), ['email', 'noAccess'], action);
     assert.match(r.noAccess, /can't open the Seated Meals spreadsheet/);
   }
@@ -88,15 +86,15 @@ test('before anyone has chosen Get the dashboard link, the page says how to conn
 
 test('a second Sort while the lock is held gets the busy message and changes nothing', () => {
   const b = webApp();
-  const s = settingsOf(b.api('load').state);
+  const state = b.api('load').state, s = settingsOf(state);
   b.lock.heldByOther = true;
-  const r = b.api('sort', { settings: s });
+  const r = b.api('sort', sent(state, s));
   assert.equal(r.stopped, 'Someone else is sorting right now. Try again in a minute.');
   assert.equal(r.busy, true);
   assert.equal(b.sheet('SM Seating'), undefined, 'nothing sorted');
   assert.equal(b.sheet('SM Run log'), undefined);
   assert.equal(r.state.event.name, 'Candlelight', 'the page still gets the state to show');
-  assert.equal(b.api('saveSettings', { settings: Object.assign(s, { event: Object.assign({}, s.event, { name: 'Winter dinner' }) }) }).busy, true, 'saving waits its turn too');
+  assert.equal(b.api('saveSettings', sent(state, Object.assign(s, { event: Object.assign({}, s.event, { name: 'Winter dinner' }) }))).busy, true, 'saving waits its turn too');
   assert.equal(b.sheet('Event').rows().find(x => x[0] === 'Event name')[1], 'Candlelight');
 
   // Reading doesn't need the lock.
@@ -114,11 +112,11 @@ test('a second Sort while the lock is held gets the busy message and changes not
 
 test('a Sort that stops lets go of the lock', () => {
   const b = loadBundle({}, { web: true, properties: { [KEY]: 'practice-book-1' } });
-  const r = b.api('sort', { settings: settingsOf(b.api('load').state) });
+  const r = b.api('sort', sent(b.api('load').state));
   assert.match(r.stopped, /^The Students tab is missing or empty/);
   assert.equal(b.lock.held, false);
   b.lock.heldByOther = false;
-  assert.match(b.api('sort', { settings: settingsOf(r.state) }).stopped, /^The Students tab is missing or empty/, 'and the next one can take it');
+  assert.match(b.api('sort', sent(r.state)).stopped, /^The Students tab is missing or empty/, 'and the next one can take it');
 });
 
 test('Get the dashboard link saves the spreadsheet\'s ID and shows the link', () => {
@@ -170,7 +168,7 @@ test('page attributes are escaped, so a message can\'t break the page', () => {
 
 test('a person whose run Google can\'t name still gets a line in the run log', () => {
   const b = webApp({ user: '' , editors: [''] });
-  const r = b.api('sort', { settings: settingsOf(b.api('load').state) });
+  const r = b.api('sort', sent(b.api('load').state));
   assert.equal(r.stopped, undefined, r.stopped);
   assert.equal(b.sheet('SM Run log').rows()[1][1], 'Someone signed in (Google didn\'t say who)');
 });

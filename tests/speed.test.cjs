@@ -6,6 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadBundle } = require('./helpers/fake-spreadsheet.cjs');
+const { settingsOf, sent } = require('./helpers/page.cjs');
 
 const LIMIT_MS = 5000;
 
@@ -15,14 +16,11 @@ function webApp() {
   b.options.web = true;
   return b;
 }
-function settingsOf(state) {
-  return { event: Object.assign({}, state.event), rules: state.rules.map(r => ({ id: r.id, on: r.on, value: r.value })), tables: state.tables.map(t => ({ num: t.num, inUse: t.inUse })) };
-}
 function timedSort(b, change) {
-  const s = settingsOf(b.api('load').state);
+  const state = b.api('load').state, s = settingsOf(state);
   if (change) change(s);
   const start = Date.now();
-  const r = b.api('sort', { settings: s, replace: true });
+  const r = b.api('sort', sent(state, s, { replace: true }));
   const ms = Date.now() - start;
   assert.equal(r.stopped, undefined, r.stopped);
   assert.equal(r.problems, undefined, JSON.stringify(r.problems));

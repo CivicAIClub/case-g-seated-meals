@@ -21,7 +21,7 @@
   --crimson: #aa182c;        /* text on --white --paper */
   --crimson-dark: #881323;   /* hover and pressed */
   --paper: #f3f2ee;          /* the page, the room map */
-  --white: #ffffff;          /* the sheet. text on --crimson --crimson-dark */
+  --white: #ffffff;          /* the sheet. text on --crimson --crimson-dark --ink */
   --ink: #373737;            /* body text. text on --white --paper --rule-paper */
   --black: #000000;          /* headings and big numbers. text on --white --paper */
   --muted: #625e56;          /* quieter text. text on --white --paper */
@@ -281,22 +281,53 @@ details.card[open] > summary { margin-bottom: var(--s4); }
 textarea.input { height: auto; min-height: 96px; padding: var(--s2) var(--s3); resize: vertical; }
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--s4); }
 
-/* Switch: a checkbox drawn as a square switch. Off: an open box, the square at the left. On: ink,
-   the square at the right. */
+/* Switch: a checkbox drawn as a square switch, with the word beside it, so on and off differ by
+   shape and word, never by shade alone. On: a crimson track, the knob at the right, "On". Off: a
+   white track with a gray edge, the knob at the left, "Off". The word comes from the stylesheet,
+   so it changes the moment the switch is clicked; screen readers hear the switch's own state. */
 .switch-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4); padding: var(--s3) 0; cursor: pointer; }
 .switch-row + .switch-row { border-top: var(--hairline); }
 .switch-text small { display: block; color: var(--muted); font-size: var(--text-13); }
+.switch-control { display: inline-flex; align-items: center; gap: var(--s2); flex: none; cursor: pointer; }
 .switch {
-  appearance: none; -webkit-appearance: none; flex: none; margin: 3px 0 0;
-  width: 36px; height: 20px; border-radius: var(--corner); border: 1px solid var(--muted); background: var(--white);
+  appearance: none; -webkit-appearance: none; flex: none; margin: 0;
+  width: 40px; height: 22px; border-radius: var(--corner); border: 1px solid var(--muted); background: var(--white);
   position: relative; cursor: pointer; transition: background var(--speed), border-color var(--speed);
 }
 .switch::after {
-  content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px;
+  content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px;
   background: var(--muted); transition: transform var(--speed), background var(--speed);
 }
-.switch:checked { background: var(--black); border-color: var(--black); }
-.switch:checked::after { background: var(--white); transform: translateX(16px); }
+.switch:checked { background: var(--crimson); border-color: var(--crimson); }
+.switch:checked::after { background: var(--white); transform: translateX(18px); }
+.switch:focus-visible { outline: var(--focus); outline-offset: 2px; }
+.switch-word { width: 24px; font-size: var(--text-13); line-height: 1; color: var(--muted); }
+.switch-word::before { content: "Off"; }
+.switch:checked + .switch-word { color: var(--black); font-weight: var(--demi); }
+.switch:checked + .switch-word::before { content: "On"; }
+
+/* Checkbox: an empty white box with an ink edge; ticked, a crimson box with a white check mark.
+   Used for the who-waits chips and the ticks in a pasted list. */
+.checkbox {
+  appearance: none; -webkit-appearance: none; flex: none; margin: 0; position: relative;
+  width: 18px; height: 18px; border: 1px solid var(--ink); border-radius: var(--corner); background: var(--white); cursor: pointer;
+  transition: background var(--speed), border-color var(--speed);
+}
+.checkbox:checked { background: var(--crimson); border-color: var(--crimson); }
+.checkbox:checked::after {
+  content: ""; position: absolute; left: 5px; top: 1px; width: 5px; height: 10px;
+  border: solid var(--white); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.checkbox:focus-visible { outline: var(--focus); outline-offset: 2px; }
+
+/* Radio: an empty round dot with an ink edge; picked, a crimson edge and a filled crimson dot. */
+.radio {
+  appearance: none; -webkit-appearance: none; flex: none; margin: 0; position: relative;
+  width: 18px; height: 18px; border: 1px solid var(--ink); border-radius: 50%; background: var(--white); cursor: pointer;
+}
+.radio:checked { border: 2px solid var(--crimson); }
+.radio:checked::after { content: ""; position: absolute; left: 3px; top: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--crimson); }
+.radio:focus-visible { outline: var(--focus); outline-offset: 2px; }
 
 /* Stepper: minus, the number, plus. */
 .stepper-field { display: flex; flex-direction: column; gap: var(--s1); }
@@ -310,8 +341,9 @@ textarea.input { height: auto; min-height: 96px; padding: var(--s2) var(--s3); r
 .stepper input::-webkit-outer-spin-button, .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .steppers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s4); }
 
-/* Chip: an on/off box for a form. Off: a light edge and an open square. On: an ink edge and the
-   form's square filled. */
+/* Chip: an on/off box for a form, with a checkbox. Off: a light edge, an empty box and gray words.
+   On: an ink edge, a crimson box with a check mark and black words. The form's square stays
+   filled either way: it says which form, not whether it is on. */
 .chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .chip {
   position: relative; display: inline-flex; align-items: center; gap: var(--s2); height: 36px; padding: 0 var(--s4) 0 var(--s3);
@@ -319,11 +351,10 @@ textarea.input { height: auto; min-height: 96px; padding: var(--s2) var(--s3); r
   font-size: var(--text-15); cursor: pointer; user-select: none;
   transition: background var(--speed), border-color var(--speed), color var(--speed);
 }
-.chip input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .chip:hover { background: var(--paper); }
-.chip .dot { width: 10px; height: 10px; background: none; border: 1.5px solid var(--tone, var(--muted)); }
-.chip.is-on { border-color: var(--black); color: var(--black); }
-.chip.is-on .dot { background: var(--tone, var(--ink)); }
+.chip .dot { width: 10px; height: 10px; background: var(--tone, var(--ink)); }
+.chip.is-on, .chip:has(.checkbox:checked) { border-color: var(--black); color: var(--black); }
+.chip .checkbox:focus-visible { outline: 0; }
 .chip:focus-within { outline: var(--focus); outline-offset: 2px; }
 .chip-static { cursor: default; }
 .chip-static:hover { background: var(--white); }
@@ -355,7 +386,8 @@ textarea.input { height: auto; min-height: 96px; padding: var(--s2) var(--s3); r
 .badge.is-quiet::before, .badge.is-info::before { display: none; }
 .badge.is-info { color: var(--ink); }
 
-/* Choice: a large either-or. The one picked has an ink edge on paper. */
+/* Choice: a large either-or. The one picked has a 2 px crimson edge and a filled dot; the others a
+   light hairline and an empty dot. */
 .choices { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
 .choice {
   position: relative; display: flex; flex-direction: column; gap: var(--s1);
@@ -363,8 +395,11 @@ textarea.input { height: auto; min-height: 96px; padding: var(--s2) var(--s3); r
   cursor: pointer; background: var(--white); transition: border-color var(--speed), background var(--speed);
 }
 .choice:hover { border-color: var(--ink); }
-.choice input[type="radio"] { position: absolute; left: var(--s4); top: 19px; margin: 0; width: 16px; height: 16px; accent-color: var(--black); }
-.choice.is-on { border-color: var(--black); background: var(--paper); }
+.choice .radio { position: absolute; left: var(--s4); top: 18px; }
+.choice:focus-within { outline: var(--focus); outline-offset: 2px; }
+.choice .radio:focus-visible { outline: 0; }
+.choice.is-on { border: 2px solid var(--crimson); padding: calc(var(--s4) - 1px); padding-left: 43px; }
+.choice.is-on .radio { left: calc(var(--s4) - 1px); top: 17px; }
 .choice-title { font-weight: var(--demi); color: var(--black); }
 .choice-hint { color: var(--muted); font-size: var(--text-13); }
 .choice .select { margin-top: var(--s2); }
@@ -415,6 +450,8 @@ textarea.input { height: auto; min-height: 96px; padding: var(--s2) var(--s3); r
 .sk-line { height: 12px; margin: var(--s2) 0; }
 .sk-title { height: 14px; width: 30%; margin-bottom: var(--s4); }
 .sk-block { height: 120px; }
+.loading-words { display: inline-flex; align-items: center; gap: var(--s2); margin-top: var(--s3); color: var(--muted); font-size: var(--text-13); }
+.loading-words .spin { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.9s linear infinite; }
 
 /* Side panel: details slide in from the right. White, a hairline edge, ink at 40% behind. */
 .scrim { position: fixed; inset: 0; background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity var(--speed); z-index: 40; }
@@ -461,8 +498,9 @@ dialog.dialog::backdrop { background: var(--scrim); }
 /* ---------- The room map ---------- */
 
 /* Round tables in their rows, as thin ink circles on paper. The number in the serif, the head
-   count small under it. Not set: a light dashed circle. Selected: crimson. A problem: a small
-   square at the table's upper right. */
+   count small under it. On Set up, a table that is set is a solid ink circle with a white number,
+   and a table not set is a light dashed circle with a gray number. Selected: crimson. A problem:
+   a small square at the table's upper right. */
 .room { display: flex; flex-direction: column; gap: var(--s2); background: var(--paper); padding: var(--s4); }
 .room-row { display: flex; align-items: center; gap: var(--s3); }
 .room-row .row-label { width: 12px; color: var(--muted); text-align: center; flex: none; letter-spacing: 0; }
@@ -476,6 +514,8 @@ dialog.dialog::backdrop { background: var(--scrim); }
 }
 .tbl:hover { background: var(--white); }
 .tbl.is-off { border-style: dashed; border-color: var(--faint); color: var(--muted); }
+.tbl.is-set { background: var(--ink); border-color: var(--ink); color: var(--white); }
+.tbl.is-set:hover { background: var(--black); border-color: var(--black); }
 .tbl.is-selected, .tbl.is-found, .tbl.is-selected:hover { background: var(--crimson); border-color: var(--crimson); color: var(--white); }
 .tbl .count { font-family: var(--sans); font-size: var(--label); line-height: 1.2; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
 .tbl.is-selected .count, .tbl.is-found .count { color: var(--white); }
@@ -484,7 +524,8 @@ dialog.dialog::backdrop { background: var(--scrim); }
 .tbl .flag.is-bad { background: var(--fail); }
 .room-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s5); margin-top: var(--s3); color: var(--muted); font-size: var(--text-13); }
 .room-legend span { display: inline-flex; align-items: center; gap: var(--s2); }
-.room-legend i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--ink); display: inline-block; }
+.room-legend i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--ink); display: inline-block; }
+.room-legend i.is-set { background: var(--ink); }
 .room-legend i.is-off { border-style: dashed; border-color: var(--faint); }
 .room-legend .how { flex-basis: 100%; }
 
@@ -497,7 +538,9 @@ dialog.dialog::backdrop { background: var(--scrim); }
   transition: opacity var(--speed);
 }
 .rank-row:first-child { border-top: 0; }
-.rank-row.is-off .rank-text, .rank-row.is-idle .rank-text { color: var(--muted); }
+/* Only an off rule is gray, so gray always means off. A rule that is on but not used by this sort
+   (Split groups, with Mix the forms) keeps ink words; its gray note line says why it waits. */
+.rank-row.is-off .rank-text { color: var(--muted); }
 .rank-row.is-dragging { opacity: 0.4; }
 .rank-row.is-over::before { content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: var(--crimson); }
 .handle {
@@ -506,7 +549,7 @@ dialog.dialog::backdrop { background: var(--scrim); }
 }
 .handle:hover { color: var(--black); background: var(--paper); }
 .rank-num { font-family: var(--serif); font-size: var(--display-20); line-height: 1; color: var(--black); text-align: right; font-variant-numeric: lining-nums; }
-.rank-row.is-off .rank-num, .rank-row.is-idle .rank-num { color: var(--muted); }
+.rank-row.is-off .rank-num { color: var(--muted); }
 .rank-text { line-height: 1.45; }
 .rank-text .why { display: block; color: var(--muted); font-size: var(--text-13); }
 .inline-num { width: 48px; height: 30px; padding: 0 var(--s1); margin: 0 var(--s1); text-align: center; border: 1px solid var(--muted); border-radius: var(--corner); font-variant-numeric: tabular-nums; background: var(--white); }
@@ -561,7 +604,6 @@ dialog.dialog::backdrop { background: var(--scrim); }
 .grow { flex: 1; }
 .list-row > .num { font-weight: var(--demi); color: var(--black); }
 .big-num { min-width: 40px; font-family: var(--serif); font-size: var(--display-24); font-weight: var(--regular); line-height: 1; color: var(--black); font-variant-numeric: lining-nums tabular-nums; }
-.checkbox { width: 16px; height: 16px; margin: 0; accent-color: var(--black); flex: none; }
 label.main { cursor: pointer; }
 .select-small { height: 32px; font-size: var(--text-13); padding-top: 0; padding-bottom: 0; width: 170px; }
 
@@ -615,7 +657,7 @@ li:first-child > .row-button { border-top: 0; }
 .pick { border: var(--hairline); border-radius: var(--corner); padding: var(--s2) var(--s3); margin: 0 0 var(--s3); }
 .pick legend { font-weight: var(--demi); color: var(--black); padding: 0 var(--s1); }
 .pick-row { display: flex; align-items: flex-start; gap: var(--s2); padding: var(--s1) 0; cursor: pointer; }
-.pick-row input { accent-color: var(--black); }
+.pick-row .radio { margin-top: 2px; }
 .pick-text { display: flex; flex-direction: column; }
 .pick-row .meta { color: var(--muted); font-size: var(--text-13); }
 .nf-row { align-items: flex-start; }
@@ -653,7 +695,7 @@ li:first-child > .row-button { border-top: 0; }
 .lists-file { font-family: var(--serif); font-size: var(--display-24); color: var(--black); line-height: 1.15; margin-bottom: var(--s2); }
 .radio-list { display: flex; flex-direction: column; gap: var(--s1); margin-top: var(--s2); font-size: var(--text-13); }
 .radio-list label { display: flex; gap: var(--s2); align-items: center; cursor: pointer; }
-.radio-list input { accent-color: var(--black); }
+
 .nm-fields { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 .nm-note { margin-bottom: var(--s4); }
 .dialog .select { width: 100%; }

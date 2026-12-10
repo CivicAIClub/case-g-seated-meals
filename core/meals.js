@@ -4,7 +4,9 @@
  * The main spreadsheet keeps one program-owned tab, SM Meals, with one row per seated meal: its
  * name and date, its status (Planning, Lists made, Saved), whether it is the meal in progress
  * (the one in the Event tab), its lists file, when it was saved to the year, "Same tables as"
- * for lunch rotations, and a snapshot of its settings (Event, Rules and Tables, as JSON).
+ * for lunch rotations, a snapshot of its settings (Event, Rules and Tables, as JSON), and the
+ * faculty to seat at this meal even though they wrote they won't be there ("Seat anyway", by
+ * email, from the People screen). A new meal starts with nobody in Seat anyway.
  *
  * This file has no Sheets calls. It reads SM Meals' values into meal objects and turns them back
  * into rows, takes and restores the settings snapshot, tells whether the seating changed since
@@ -15,7 +17,7 @@ var SMMeals = (function () {
 
   var text = SMRead.text, norm = SMRead.norm;
   var TAB = 'SM Meals';
-  var HEADERS = ['Meal', 'Date', 'Status', 'In progress', 'Lists file ID', 'Lists link', 'Lists made', 'Lists made by', 'Seating when lists made', 'Saved to year', 'Same tables as', 'Settings'];
+  var HEADERS = ['Meal', 'Date', 'Status', 'In progress', 'Lists file ID', 'Lists link', 'Lists made', 'Lists made by', 'Seating when lists made', 'Saved to year', 'Same tables as', 'Settings', 'Seat anyway'];
   var PLANNING = 'Planning', LISTS = 'Lists made', SAVED = 'Saved';
   var STATUSES = [PLANNING, LISTS, SAVED];
   // Rules that can't hold when everyone keeps last meal's table, so a "Same tables as" meal turns
@@ -57,7 +59,8 @@ var SMMeals = (function () {
         status: STATUSES.indexOf(status) >= 0 ? status : PLANNING, now: /^y/i.test(text(get(row, 'In progress'))),
         listsId: text(get(row, 'Lists file ID')), listsUrl: text(get(row, 'Lists link')), listsMade: timeText(get(row, 'Lists made')), listsBy: text(get(row, 'Lists made by')),
         seatingKey: text(get(row, 'Seating when lists made')), saved: timeText(get(row, 'Saved to year')),
-        sameTables: parseLabel(get(row, 'Same tables as')), settings: settings
+        sameTables: parseLabel(get(row, 'Same tables as')), settings: settings,
+        seatAnyway: text(get(row, 'Seat anyway')).split(/\s*,\s*/).filter(function (x) { return x !== ''; })
       });
     });
     return out;
@@ -68,7 +71,7 @@ var SMMeals = (function () {
     var list = meals.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
     return [HEADERS].concat(list.map(function (m) {
       return [m.name, m.date, m.status, m.now ? 'Yes' : '', m.listsId || '', m.listsUrl || '', m.listsMade || '', m.listsBy || '', m.seatingKey || '', m.saved || '',
-        m.sameTables ? label(m.sameTables.name, m.sameTables.date) : '', m.settings ? JSON.stringify(m.settings) : ''];
+        m.sameTables ? label(m.sameTables.name, m.sameTables.date) : '', m.settings ? JSON.stringify(m.settings) : '', (m.seatAnyway || []).join(', ')];
     }));
   }
 
@@ -78,7 +81,8 @@ var SMMeals = (function () {
   function current(meals, ev) {
     var found = meals.filter(function (m) { return m.now; })[0] || meals.filter(function (m) { return sameMeal(m, ev.name, ev.date) && m.status !== SAVED; })[0] ||
       meals.filter(function (m) { return sameMeal(m, ev.name, ev.date); })[0];
-    var m = found ? JSON.parse(JSON.stringify(found)) : { row: 0, name: ev.name, date: ev.date, status: PLANNING, listsId: '', listsUrl: '', listsMade: '', listsBy: '', seatingKey: '', saved: '', sameTables: null, settings: null };
+    var m = found ? JSON.parse(JSON.stringify(found)) : { row: 0, name: ev.name, date: ev.date, status: PLANNING, listsId: '', listsUrl: '', listsMade: '', listsBy: '', seatingKey: '', saved: '', sameTables: null, settings: null, seatAnyway: [] };
+    m.seatAnyway = m.seatAnyway || [];
     m.isNew = !found;
     m.was = found ? { name: found.name, date: found.date, row: found.row } : null;
     m.name = ev.name;
@@ -138,7 +142,7 @@ var SMMeals = (function () {
   function describe(snap) {
     if (!snap || !snap.event) return '';
     var e = snap.event, set = (snap.tables || []).filter(function (t) { return t.inUse; }).length;
-    return (e.sort === 'Together' ? 'Groups together by ' + String(e.togetherBy || '').toLowerCase() : 'Mixed forms') + ' · ' + set + ' tables · ' + e.seats + ' seats at each';
+    return (e.sort === 'Together' ? 'Groups together by ' + String(e.togetherBy || '').toLowerCase() : 'Mixed forms') + ' · ' + SMRead.plural(set, 'table') + ' · ' + SMRead.plural(e.seats, 'seat') + ' at each';
   }
 
   // ---------- Did the seating change after the lists were made? ----------
@@ -209,7 +213,7 @@ var SMMeals = (function () {
   // What's wrong with a New meal request, in plain words. input: { name, date, from, sameTables }
   // where from and sameTables are meal ids from the page ('' for the usual defaults or none).
   function newMealProblems(input, meals, ev, inHistory) {
-    var out = [], name = text(input.name), date = text(input.date);
+    var out = [], name = typeof input.name === 'string' ? text(input.name) : '', date = typeof input.date === 'string' ? text(input.date) : '';
     inHistory = inHistory || {};
     if (!name) out.push('Give the new meal a name.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !SMRead.dateKey(date)) out.push('Pick the new meal\'s date.');
@@ -237,6 +241,7 @@ var SMMeals = (function () {
   // sat at that meal and is coming now gets a lock to that table, in memory only (Locked seats
   // is not changed), and the rules against repeat tables are turned off for this meal. Waiters
   // are picked again by Sort as usual. A row in Locked seats still wins. Returns how many locks.
+  // These locks say sameTables: true, so "kept in place" counts only the Locked seats rows.
   function applySameTables(model, from) {
     var past = model.seatingHistory.filter(function (r) { return norm(r.event) === norm(from.name) && r.date === from.date && !isNaN(r.table); });
     if (!past.length) return 0;
@@ -249,7 +254,7 @@ var SMMeals = (function () {
     past.forEach(function (r) {
       if (!r.id || !coming[r.id] || away[r.id] || locked[r.id]) return;
       locked[r.id] = true;
-      model.locks.push({ row: '(' + where + ')', email: r.email, name: r.name, table: String(r.table), why: 'Same table as ' + from.name });
+      model.locks.push({ row: '(' + where + ')', email: r.email, name: r.name, table: String(r.table), why: 'Same table as ' + from.name, sameTables: true });
       added++;
     });
     model.rules.forEach(function (r) { if (SAME_TABLE_RULES.indexOf(r.id) >= 0) r.on = false; });

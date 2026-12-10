@@ -43,7 +43,9 @@ test('Pomfret\'s colors are the tokens, and no color is written anywhere else', 
 });
 
 test('corners are square, with no shadows and no gradients', () => {
-  const round = ['.tbl', '.room-legend i'];   // the round tables, and the round table in the legend
+  // The round tables, the round table in the legend, and the radio dot (round so it never reads as
+  // a checkbox).
+  const round = ['.tbl', '.room-legend i', '.radio', '.radio:checked::after'];
   const bad = [];
   for (const [selector, body] of RULES) {
     const m = /border-radius\s*:\s*([^;]+)/.exec(body);
