@@ -235,14 +235,25 @@ test('names split by periods are read one by one, but a title or an initial keep
   assert.deepEqual(needsFor(titled, 'Theta, I'), []);
 });
 
-test('someone who writes that they won\'t be at the dinner is flagged for Not attending, not read as a name', () => {
-  const model = read([formAnswer('Alpha, A', { colleagues: 'will not be attending dinner.' }), formAnswer('Beta, B', { colleagues: 'I will be on paternity leave this week' }),
-    formAnswer('Gamma, G', { guests: 'Other', other: 'I will not be on campus', colleagues: '', newText: '' }), formAnswer('Delta, D', { guests: 'Other', other: 'One faculty spouse, one child', colleagues: '', newText: '' })]);
-  assert.deepEqual(needsFor(model, 'Alpha, A'), ['Wrote "will not be attending dinner." in the colleagues question. If they are not coming to this dinner, add them to Not attending.']);
-  assert.deepEqual(needsFor(model, 'Beta, B'), ['Wrote "I will be on paternity leave this week" in the colleagues question. If they are not coming to this dinner, add them to Not attending.']);
-  assert.deepEqual(needsFor(model, 'Gamma, G'), ['Chose "Other" for guests and wrote: "I will not be on campus". If they are not coming to this dinner, add them to Not attending.']);
+test('someone who writes that they won\'t be at the dinner is left out, and SM Needs you says so in their words', () => {
+  const answers = [formAnswer('Alpha, A', { colleagues: 'will not be attending dinner.' }), formAnswer('Beta, B', { colleagues: 'I will be on paternity leave this week' }),
+    formAnswer('Gamma, G', { guests: 'Other', other: 'I will not be on campus', colleagues: '', newText: '' }), formAnswer('Delta, D', { guests: 'Other', other: 'One faculty spouse, one child', colleagues: '', newText: '' }),
+    formAnswer('Epsilon, E', { colleagues: 'I\'d love to sit with anyone' })];
+  const model = read(answers), by = byName(model);
+  assert.deepEqual(needsFor(model, 'Alpha, A'), ['Left out: wrote "will not be attending dinner". If that\'s wrong, seat them from People.']);
+  assert.deepEqual(needsFor(model, 'Beta, B'), ['Left out: wrote "I will be on paternity leave this week". If that\'s wrong, seat them from People.']);
+  assert.deepEqual(needsFor(model, 'Gamma, G'), ['Left out: wrote "I will not be on campus". If that\'s wrong, seat them from People.']);
   assert.match(needsFor(model, 'Delta, D')[0], /No guest seat was held\./);
-  assert.ok(model.adults.every(a => a.attending), 'they stay seated until a person adds them to Not attending');
+  assert.deepEqual(['Alpha, A', 'Beta, B', 'Gamma, G', 'Delta, D', 'Epsilon, E'].map(n => by[n].attending), [false, false, false, true, true], 'only the three who wrote it are left out');
+  assert.equal(by['Beta, B'].away, 'I will be on paternity leave this week');
+  assert.deepEqual([...by['Epsilon, E'].colleagueIds], [], '"anyone" asks for nobody, and is still seated');
+
+  // "Seat them anyway" (kept with the meal) seats them, with no line in SM Needs you.
+  const anyway = SMRead.readWorkbook(tabsFor(answers), { seatAnyway: [by['Beta, B'].id.toUpperCase()] }), beta = byName(anyway)['Beta, B'];
+  assert.equal(beta.attending, true);
+  assert.equal(beta.seatedAnyway, true);
+  assert.deepEqual(needsFor(anyway, 'Beta, B'), []);
+  assert.equal(byName(anyway)['Alpha, A'].attending, false, 'only the one chosen');
 });
 
 test('colleagues can be named by last name alone, by full name, or last name first', () => {

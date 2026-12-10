@@ -141,8 +141,10 @@ var SMMoves = (function () {
   function handCounts(values, model) {
     var moved = 0;
     if (values && values.length) people(values).forEach(function (p) { if (p.moved) moved++; });
-    return { moved: moved, kept: model.locks.length };
+    return { moved: moved, kept: keptCount(model.locks) };
   }
+  // Locked seats rows for this meal. A "Same tables as" meal's own locks (in memory) don't count.
+  function keptCount(locks) { return locks.filter(function (L) { return !L.sameTables; }).length; }
 
-  return { MOVED: MOVED, KEPT: KEPT, layout: layout, people: people, move: move, keep: keep, letGo: letGo, handCounts: handCounts };
+  return { MOVED: MOVED, KEPT: KEPT, layout: layout, people: people, move: move, keep: keep, letGo: letGo, handCounts: handCounts, keptCount: keptCount };
 }());
