@@ -1019,7 +1019,7 @@ var SMSeat = (function () {
     var most2 = 0;
     rows.forEach(function (r) { if (r.person && r.person.kind === 'Student') most2 = Math.max(most2, (ctx.waiting.countById[r.person.id] || 0) + (SMRead.roleOf(r.role) ? 1 : 0)); });
     row('Waiters at this event, by form', 'Pass', forms.filter(function (f) { return students[f]; }).map(function (f) { return f + ': ' + plural(thisEvent[f].w, 'waiter') + ', ' + plural(thisEvent[f].a, 'assistant'); }).join('; ') + '.');
-    row('Waiting this school year, by form (this event included)', 'Pass', forms.filter(function (f) { return students[f]; }).map(function (f) { return f + ': ' + plural(year[f] || 0, 'time') + ', ' + (waitedYear[f] || 0) + ' of ' + students[f] + ' students'; }).join('; ') +
+    row('Waiting this school year, by form (this event included)', 'Pass', forms.filter(function (f) { return students[f]; }).map(function (f) { return f + ': ' + plural(year[f] || 0, 'time') + ', ' + (waitedYear[f] || 0) + ' of ' + plural(students[f], 'student'); }).join('; ') +
       '. Most times one student has waited since ' + ctx.waiting.since + ': ' + most2 + '.');
     var noWaiter = [];
     ctx.tables.forEach(function (tb) {
