@@ -638,3 +638,352 @@ test('an account that can\'t open the spreadsheet, a bad action name and unreada
     }
   }
 });
+
+// ---------- Dec 11: seat one person, or take one off (the Check thread) ----------
+// seatWaiting and takeOff, tried the way a careless click, a second window or an old page would.
+// Each refusal is in plain words and writes nothing. After any mix of Sort, Shuffle, seat, take
+// off, move, keep and let go, everyone coming has exactly one seat or is listed as waiting, and
+// everyone seated who isn't coming is listed. Every name is invented.
+
+// A late faculty answer (and their Faculty list row, for someone new) and a late student, typed
+// into the tabs the way a person would after the Sort.
+function lateFaculty(b, name, email, guests) {
+  const words = name.split(' '), first = words[0], last = words.slice(1).join(' ');
+  if (!b.sheet('Faculty list').rows().some(r => String(r[1]).toLowerCase() === email)) addRow(b, 'Faculty list', [name, email, '']);
+  addRow(b, 'Faculty', ['12/02/2026 9:00:00', email, last + ', ' + first.charAt(0), 'YES', 'NO', guests || 'No Guests', '', 'No preference', '']);
+}
+function lateStudent(b, first, last) {
+  const tab = b.sheet('Students'), row = tab.rows().find((r, i) => i > 0 && r[3]).slice();
+  row[0] = first; row[1] = first; row[2] = last; row[3] = (first + '.' + last).toLowerCase().replace(/[^a-z.]/g, '') + '@example.org';
+  addRow(b, 'Students', row);
+  return row[3];
+}
+const seatingRows = b => (b.sheet('SM Seating') ? b.sheet('SM Seating').rows().map(r => r.slice()) : null);
+// The answer is plain words and nothing was written.
+function refusedLate(b, action, input, label, words) {
+  const before = writes(b), rows = seatingRows(b);
+  const a = call(b, action, input, label);
+  const said = a.stopped || (a.problems && a.problems.join(' ')) || a.message || '';
+  assert.ok(said.length > 10, label + ': says why');
+  assert.doesNotMatch(said, /\bObject\b|toString|__proto__|constructor|hasOwnProperty|function/, label + ': no program words: ' + said);
+  if (words) assert.match(said, words, label);
+  assert.equal(writes(b), before, label + ': nothing written');
+  assert.deepEqual(seatingRows(b), rows, label + ': SM Seating unchanged');
+  return a;
+}
+
+// Everyone coming has exactly one seat or is listed as waiting; everyone seated who isn't coming is
+// listed; guests past their host's count (or whose host isn't coming) are listed; the page's
+// state.behind says the same. "Coming" is worked out the way Sort does it (smComing_).
+function accounted(b, label) {
+  b.context.smFresh_();
+  const values = b.context.smTab_('SM Seating');
+  if (!values) return;
+  const ctx = b.context.smComing_(), late = b.context.SMLate.behind(ctx, values);
+  const waitingIds = new Set(late.waiting.flatMap(it => it.ids));
+  const extraRows = new Set(late.extra.flatMap(it => it.rows.map(r => r.i)));
+  const seating = b.context.SMRead.readSeating(values);
+  const key = r => (r.email ? 'e:' + r.email.toLowerCase() : 'n:' + b.context.SMRead.nameKey(r.name));
+  const comingKeys = new Set(ctx.students.concat(ctx.adults).map(p => (p.email ? 'e:' + p.email.toLowerCase() : 'n:' + b.context.SMRead.nameKey(p.name))));
+  const count = {}, guestsOf = {};
+  seating.forEach((r, n) => {
+    if (/^guest$/i.test(r.kind)) { (guestsOf[r.email.toLowerCase()] = guestsOf[r.email.toLowerCase()] || []).push(n); return; }
+    count[key(r)] = (count[key(r)] || 0) + 1;
+    if (!comingKeys.has(key(r))) assert.ok(extraRows.has(late.L.headerRow + 1 + n) || [...extraRows].length && late.extra.some(it => it.rows.some(x => x.name === r.name && x.tableText === r.tableText)),
+      label + ': ' + r.name + ' is seated at table ' + r.tableText + ' but isn\'t coming, and isn\'t listed');
+  });
+  for (const p of ctx.students.concat(ctx.adults)) {
+    const k = p.email ? 'e:' + p.email.toLowerCase() : 'n:' + b.context.SMRead.nameKey(p.name), c = count[k] || 0;
+    assert.ok(c <= 1, label + ': ' + p.name + ' is seated ' + c + ' times');
+    if (!c) assert.ok(waitingIds.has(p.id), label + ': ' + p.name + ' is coming, has no seat, and isn\'t listed as waiting');
+  }
+  // Guests: as many seated as each coming host brings, or the difference is listed.
+  const want = {};
+  ctx.units.forEach(u => u.guests.forEach(g => { const e = g.host.email.toLowerCase(); want[e] = (want[e] || 0) + 1; }));
+  for (const e of new Set(Object.keys(want).concat(Object.keys(guestsOf)))) {
+    const have = (guestsOf[e] || []).length, need = want[e] || 0, host = ctx.adultById[e];
+    if (have < need) assert.ok(waitingIds.has('guests:' + host.id) || waitingIds.has(host.id), label + ': ' + (need - have) + ' guests of ' + e + ' have no seat and aren\'t listed');
+    if (have > need) {
+      const listed = (guestsOf[e] || []).filter(n => extraRows.has(late.L.headerRow + 1 + n)).length;
+      assert.equal(listed, have - need, label + ': ' + (have - need) + ' guests of ' + e + ' past the count are listed');
+    }
+  }
+  // The page hears the same.
+  const state = load(b);
+  assert.equal(state.behind.waiting.people, late.waiting.reduce((n, it) => n + it.people, 0), label + ': the page shows the same people waiting');
+  assert.equal(state.behind.extra.people, late.extra.reduce((n, it) => n + it.people, 0), label + ': the page shows the same people extra');
+}
+const behindNow = b => load(b).behind;
+
+test('seat and take off: junk ids, an empty list, the same person twice, someone seated, someone not coming', () => {
+  const b = book();
+  sort(b, 'first sort');
+  let state = load(b);
+  const seated = state.seat.people.find(p => p.kind === 'Student' && !p.role && !p.locked);
+  const lark = lateStudent(b, 'Lark', 'Junkwood');
+  state = load(b);
+  assert.deepEqual(state.behind.waiting.items.map(i => i.id), [lark]);
+  clearRaw(b);
+  const junk = [undefined, null, 'abc', 42, {}, [], [null, 42, {}, ['x']], Array.from({ length: 501 }, (_, i) => 'p' + i + '@example.org')];
+  for (const ids of junk) refusedLate(b, 'seatWaiting', sent(state, null, { ids }), 'seat ids ' + String(JSON.stringify(ids)).slice(0, 40));
+  for (const keys of junk) refusedLate(b, 'takeOff', sent(state, null, { keys }), 'take off keys ' + String(JSON.stringify(keys)).slice(0, 40));
+  for (const ids of [['nobody@example.org', '=A1'], ['constructor', '__proto__', 'toString', 'hasOwnProperty'], ['guests:constructor'], ['']]) {
+    refusedLate(b, 'seatWaiting', sent(state, null, { ids }), 'seat ' + ids.join(','), /Nothing changed/);
+    refusedLate(b, 'takeOff', sent(state, null, { keys: ids }), 'take off ' + ids.join(','), /Nothing changed/);
+    refusedLate(b, 'takeOff', sent(state, null, { keys: ids, notComing: true }), 'not coming ' + ids.join(','), /Nothing changed/);
+  }
+  // Someone already seated: Seat them says so; Take them off (they're coming) says they stay.
+  refusedLate(b, 'seatWaiting', sent(state, null, { ids: [seated.key] }), 'seat someone seated', new RegExp(seated.name + ' already has a seat'));
+  refusedLate(b, 'seatWaiting', sent(state, null, { ids: [seated.key], table: 2 }), 'seat someone seated by hand', /already has a seat/);
+  refusedLate(b, 'takeOff', sent(state, null, { keys: [seated.key] }), 'take off someone coming', /is coming, so they stay/);
+  // Someone who isn't coming: not seated, so Seat them has nothing to do.
+  const away = state.attendance.notComing.find(r => r.id && !state.seat.people.some(p => p.key === r.id));
+  if (away) refusedLate(b, 'seatWaiting', sent(state, null, { ids: [away.id] }), 'seat someone not coming', /Nothing changed/);
+  // The same person twice: seated once, then "already has a seat".
+  let a = call(b, 'seatWaiting', sent(state, null, { ids: [lark, lark, lark] }), 'seat the same person three times');
+  assert.match(a.message, /^Seated Lark Junkwood at table \d+\./);
+  assert.equal(b.sheet('SM Seating').rows().filter(r => r[5] === lark).length, 1, 'one row for them');
+  refusedLate(b, 'seatWaiting', sent(a.state, null, { ids: [lark] }), 'seat them again', /already has a seat/);
+  noFormulas(b, 'after seating');
+  // Take off the same person twice in one go, then again.
+  a = call(b, 'addNotComing', sent(load(b), null, { ids: [seated.key], why: 'Sick' }), 'not coming');
+  assert.deepEqual(a.state.behind.extra.items.map(i => i.key), [seated.key]);
+  a = call(b, 'takeOff', sent(a.state, null, { keys: [seated.key, seated.key] }), 'take off twice in one go');
+  assert.match(a.message, new RegExp('^Took ' + seated.name + ' off table ' + seated.table + '\\.'));
+  assert.ok(!b.sheet('SM Seating').rows().some(r => r[5] === seated.key), 'off SM Seating');
+  refusedLate(b, 'takeOff', sent(a.state, null, { keys: [seated.key] }), 'take off again', /isn't seated any more\. Nothing changed\./);
+  refusedLate(b, 'takeOff', sent(a.state, null, { keys: [seated.key], notComing: true }), 'not coming again', /isn't seated any more\. Nothing changed\./);
+  assert.equal(b.sheet('Not attending').rows().filter(r => String(r[0]).toLowerCase() === seated.key).length, 1, 'still on Not coming once');
+  accounted(b, 'after the junk');
+});
+
+test('Add someone at table "abc", 999, 0, -1, 2.5, a table that isn\'t set, and a full table', () => {
+  const b = book();
+  setTables(b, n => n !== 5);
+  sort(b, 'first sort');
+  const moss = lateStudent(b, 'Moss', 'Tablewood');
+  const state = load(b);
+  for (const table of ['abc', 2.5, true, {}, [], '1e2', '=1']) {
+    refusedLate(b, 'seatWaiting', sent(state, null, { ids: [moss], table }), 'table ' + JSON.stringify(table), /^Pick a table to seat them at\.$/);
+  }
+  for (const table of [999, 0, -1, 5, '5', '999']) {
+    refusedLate(b, 'seatWaiting', sent(state, null, { ids: [moss], table }), 'table ' + JSON.stringify(table), new RegExp('table ' + Number(table) + ' isn\'t set for this meal\\. Nothing changed\\.$'));
+  }
+  // A full table by hand: they sit there anyway, and the answer says it's over.
+  const full = state.tables.filter(t => t.inUse).map(t => t.num).find(n => state.seat.people.filter(p => String(p.table) === String(n)).length >= state.tables.find(t => t.num === n).seats);
+  const at = full || 1;
+  const a = call(b, 'seatWaiting', sent(state, null, { ids: [moss], table: String(at) }), 'by hand at ' + at);
+  assert.match(a.message, new RegExp('^Seated Moss Tablewood at table ' + at + '\\.'));
+  if (full) assert.match(a.message, new RegExp('Table ' + at + ' now has \\d+ people for \\d+ seats\\.'));
+  accounted(b, 'after Add someone');
+});
+
+test('two windows: the second one to seat or take off the same person gets a plain message', () => {
+  const b = book();
+  sort(b, 'first sort');
+  const rook = lateStudent(b, 'Rook', 'Twowindow');
+  const one = load(b), two = load(b);
+  let a = call(b, 'seatWaiting', sent(one, null, { ids: [rook] }), 'window one seats');
+  assert.match(a.message, /^Seated Rook Twowindow/);
+  refusedLate(b, 'seatWaiting', sent(two, null, { ids: [rook] }), 'window two seats', /Rook Twowindow already has a seat\. Nothing changed\./);
+  refusedLate(b, 'seatWaiting', sent(two, null, { ids: [rook], table: 3 }), 'window two adds them by hand', /already has a seat/);
+  // Take off, from two windows: the first takes them off, the second hears they're gone.
+  const p = a.state.seat.people.find(x => x.kind === 'Student' && x.role === 'Waiter');
+  const w1 = load(b), w2 = load(b);
+  a = call(b, 'takeOff', sent(w1, null, { keys: [p.key], notComing: true }), 'window one: not coming');
+  assert.match(a.message, /is now table \d+'s waiter\./);
+  refusedLate(b, 'takeOff', sent(w2, null, { keys: [p.key], notComing: true }), 'window two: not coming', new RegExp(p.name + ' isn\'t seated any more\\. Nothing changed\\.'));
+  assert.equal(b.sheet('Not attending').rows().filter(r => String(r[0]).toLowerCase() === p.key).length, 1, 'added to Not coming once');
+  // While another run holds the lock: the busy words, nothing written.
+  lateStudent(b, 'Sorrel', 'Twowindow');
+  const w3 = load(b);
+  b.lock.heldByOther = true;
+  a = refusedLate(b, 'seatWaiting', sent(w3, null, { ids: w3.behind.waiting.items.map(i => i.id) }), 'seat while busy');
+  assert.equal(a.busy, true);
+  refusedLate(b, 'takeOff', sent(w3, null, { keys: [w3.seat.people[0].key], notComing: true }), 'take off while busy');
+  b.lock.heldByOther = false;
+  accounted(b, 'after two windows');
+});
+
+test('a page from the old version: older settings refused, a stale page refused, a state with no behind list draws', async () => {
+  const b = book();
+  sort(b, 'first sort');
+  const thane = lateStudent(b, 'Thane', 'Oldpage');
+  const state = load(b);
+  // A page from before the dashboard sent changes (it sent the whole settings).
+  refusedLate(b, 'seatWaiting', { ids: [thane], settings: { event: { seats: 10 } } }, 'old settings: seat', /older version/);
+  refusedLate(b, 'takeOff', { keys: [thane], settings: { event: { seats: 10 } } }, 'old settings: take off', /older version/);
+  // A page drawn before a setting changed in the spreadsheet, that changed the same setting.
+  typeEvent(b, 'Seats per table', 11);
+  refusedLate(b, 'seatWaiting', change(state, s => { s.event.seats = 12; }, { ids: [thane] }), 'stale page: seat', /changed in the spreadsheet since this page opened/);
+  refusedLate(b, 'takeOff', change(state, s => { s.event.seats = 12; }, { keys: [thane] }), 'stale page: take off', /changed in the spreadsheet since this page opened/);
+  // The new page drawing a state from the old script (no behind list): no notices, no error.
+  const { openPage } = require('./helpers/page.cjs');
+  const page = openPage(b);
+  await page.SM.api('load');
+  delete page.SM.state.behind;
+  for (const view of ['seating', 'share']) {
+    const html = page.SM.views[view].render(page.SM.state, page.SM.draft);
+    assert.doesNotMatch(html, /no seat yet|isn't coming|undefined|NaN/, view + ' with no behind list');
+  }
+  page.SM.current = 'seating';
+  assert.doesNotMatch(page.frame(), /undefined|NaN/, 'the steps bar with no behind list');
+  assert.deepEqual(page.fatal, []);
+  // The old page (version 2) has no Seat them; its Sort, Check again and Make the lists still work.
+  call(b, 'checkAgain', sent(load(b)), 'old page: check again');
+  const lists = call(b, 'makeLists', sent(load(b)), 'old page: make the lists');
+  assert.match(lists.message, /^Made the lists/);
+  accounted(b, 'after the old page');
+});
+
+// A small random number, the same every run (the seed decides).
+function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+
+test('after any mix of Sort, Shuffle, seat, take off, move, keep and let go, everyone coming is seated once or listed', () => {
+  for (const seed of [11, 15]) {
+    const b = book();
+    const pick = rng(seed), any = list => list[Math.floor(pick() * list.length)];
+    sort(b, 'seed ' + seed + ': first sort');
+    accounted(b, 'seed ' + seed + ': after Sort');
+    assert.deepEqual(behindNow(b).waiting.items, [], 'nobody waits after a Sort');
+    let late = 0;
+    const steps = ['late student', 'late faculty', 'not coming', 'seat all', 'seat by hand', 'take off all', 'take off one', 'move', 'keep', 'let go', 'shuffle', 'sort', 'coming again'];
+    const done = [];
+    for (let n = 0; n < 24; n++) {
+      const step = any(steps), state = load(b), set = state.tables.filter(t => t.inUse).map(t => t.num);
+      const people = state.seat.people.filter(p => p.kind !== 'Guest' && p.key);
+      const label = 'seed ' + seed + ' step ' + n + ' (' + step + ')';
+      done.push(step);
+      if (step === 'late student') lateStudent(b, any(['Lark', 'Moss', 'Nyx', 'Pike', 'Wick']), 'Mixwood' + String.fromCharCode(97 + late++));
+      else if (step === 'late faculty') {
+        const name = 'Vesper Mixhall' + String.fromCharCode(97 + late++);
+        lateFaculty(b, name, name.toLowerCase().replace(/ /g, '.') + '@example.org', any(['No Guests', '1 non-faculty family member', '2 non-faculty family member']));
+      } else if (step === 'not coming') {
+        const p = any(people);
+        if (p) call(b, 'addNotComing', sent(state, null, { ids: [p.key], why: 'Mix', every: false }), label);
+      } else if (step === 'seat all') {
+        const ids = state.behind.waiting.items.map(i => i.id);
+        if (ids.length) {
+          const a = call(b, 'seatWaiting', sent(state, null, { ids }), label);
+          assert.ok(a.message || a.stopped, label + ': says what it did');
+        }
+      } else if (step === 'seat by hand') {
+        const it = state.behind.waiting.items[0];
+        if (it) call(b, 'seatWaiting', sent(state, null, { ids: [it.id], table: it.table !== null ? it.table : any(set) }), label);
+      } else if (step === 'take off all') {
+        const keys = state.behind.extra.items.map(i => i.key);
+        if (keys.length) call(b, 'takeOff', sent(state, null, { keys }), label);
+      } else if (step === 'take off one') {
+        const p = any(people);
+        if (p) call(b, 'takeOff', sent(state, null, { keys: [p.key], notComing: true }), label);
+      } else if (step === 'move') {
+        const p = any(people);
+        if (p) call(b, 'move', { key: p.key, to: any(set.filter(t => String(t) !== String(p.table))) }, label);
+      } else if (step === 'keep') {
+        const p = any(people);
+        if (p) call(b, 'keep', { key: p.key }, label);
+      } else if (step === 'let go') {
+        const p = any(people.filter(x => x.locked));
+        if (p) call(b, 'letGo', { key: p.key }, label);
+      } else if (step === 'shuffle' || step === 'sort') {
+        const a = call(b, step, Object.assign(sent(state), { note: 'Mix', replace: true }), label);
+        if (!a.stopped) {
+          seatedOnce(b, label);
+          assert.deepEqual([behindNow(b).waiting.people, behindNow(b).extra.people], [0, 0], label + ': nobody behind after a Sort');
+        }
+      } else if (step === 'coming again') {
+        const row = state.attendance.notComing.find(r => /Mix|Taken off/.test(r.why || ''));
+        if (row) call(b, 'removeNotComing', { row: row.row, email: row.email, name: row.name }, label);
+      }
+      accounted(b, label);
+      noFormulas(b, label);
+    }
+    // Everyone left waiting can be seated (by hand if the room is full), and then nobody is behind
+    // but the people who aren't coming; take them off and the seating is whole again.
+    let state = load(b);
+    for (const it of state.behind.waiting.items) {
+      state = load(b);
+      if (!state.behind.waiting.items.some(x => x.id === it.id)) continue;
+      const table = it.table !== null ? it.table : state.tables.find(t => t.inUse).num;
+      const a = call(b, 'seatWaiting', sent(state, null, { ids: [it.id], table }), 'seed ' + seed + ': seat ' + it.name + ' at the end');
+      assert.match(a.message, /^Seated /, 'seed ' + seed + ': ' + a.message);
+    }
+    state = load(b);
+    if (state.behind.extra.items.length) call(b, 'takeOff', sent(state, null, { keys: state.behind.extra.items.map(i => i.key) }), 'seed ' + seed + ': take off at the end');
+    state = load(b);
+    assert.deepEqual([state.behind.waiting.people, state.behind.extra.people], [0, 0], 'seed ' + seed + ': nobody behind at the end (' + done.join(', ') + ')');
+    seatedOnce(b, 'seed ' + seed + ': at the end');
+  }
+});
+
+test('a whole evening: Sort, lists, three late answers, seat them, one student off, update the lists; the lists match SM Seating', () => {
+  const b = book({ withPast: true });
+  sort(b, 'Sort');
+  let a = call(b, 'makeLists', sent(load(b)), 'Make the lists');
+  assert.match(a.message, /^Made the lists/);
+  const listsId = a.lists.id;
+  lateFaculty(b, 'Wren Eveningford', 'wren.eveningford@example.org', '2 non-faculty family member');
+  lateStudent(b, 'Nyx', 'Eveningstone');
+  lateStudent(b, 'Pike', 'Eveningstone');
+  let state = load(b);
+  assert.equal(state.behind.waiting.people, 5, 'three answers: one faculty member with two guests, and two students');
+  assert.equal(state.meal.stale, false, 'the lists don\'t know yet; the notice says so instead');
+  const before = seatingRows(b);
+  a = call(b, 'seatWaiting', sent(state, null, { ids: state.behind.waiting.items.map(i => i.id) }), 'Seat them');
+  assert.match(a.message, /^Seated Nyx Eveningstone at table \d+ and Pike Eveningstone at table \d+\./, 'the students are seated');
+  // The practice room has at most two free seats at a table, so the family of three waits, in
+  // plain words, until Mr. Gibbs picks a table by hand (it can go past its seats).
+  assert.match(a.message, /No seat for Wren Eveningford \(with 2 guests\): no table set has 3 free seats together\./);
+  state = a.state;
+  assert.equal(state.behind.waiting.people, 3);
+  a = call(b, 'seatWaiting', sent(state, null, { ids: [state.behind.waiting.items[0].id], table: 1 }), 'Add someone at table 1');
+  assert.match(a.message, /^Seated Wren Eveningford \(with 2 guests\) at table 1\. Table 1 now has \d+ people for 10 seats\./);
+  assert.deepEqual(seatingRows(b).slice(0, before.length), before, 'nobody already seated moved');
+  state = load(b);
+  assert.equal(state.behind.waiting.people, 0);
+  assert.equal(state.meal.stale, true, 'Share says Out of date');
+  const off = state.seat.people.find(p => p.kind === 'Student' && p.role === 'Waiter');
+  a = call(b, 'addNotComing', sent(state, null, { ids: [off.key], why: 'Sick', every: false }), 'Not coming');
+  a = call(b, 'takeOff', sent(a.state, null, { keys: a.state.behind.extra.items.map(i => i.key) }), 'Take them off');
+  assert.match(a.message, new RegExp('Took ' + off.name + ' off table ' + off.table + '\\. .* is now table ' + off.table + '\'s waiter\\.'));
+  accounted(b, 'the evening');
+  a = call(b, 'makeLists', sent(load(b)), 'Update the lists');
+  assert.match(a.message, /^Updated the lists/);
+  assert.equal(a.lists.id, listsId, 'the same file');
+  assert.equal(a.state.meal.stale, false);
+  // The lists file's By table and Faculty say exactly what SM Seating says.
+  const file = b.drive.get(listsId), seat = b.sheet('SM Seating').rows().slice(2).filter(r => r[1]);
+  const byTable = [];
+  let table = null;
+  for (const row of file.getSheetByName('By table').rows().slice(1)) {
+    const m = /^Table (\d+)/.exec(String(row[0]));
+    if (m) { table = Number(m[1]); continue; }
+    if (row[0]) byTable.push([table, String(row[0]), String(row[2] || '')].join(' | '));
+  }
+  const fromSeating = seat.map(r => [Number(r[0]), String(r[1]), String(r[4] || '')].join(' | '));
+  assert.deepEqual(byTable.slice().sort(), fromSeating.slice().sort(), 'By table has everyone in SM Seating at their table with their role, and nobody else');
+  for (const [tab, from] of [['By first name', 'SM By first name'], ['By form', 'SM By form'], ['By table', 'SM By table'], ['Faculty', 'SM Faculty']]) {
+    assert.deepEqual(file.getSheetByName(tab).rows(), b.sheet(from).rows(), tab + ' matches ' + from);
+  }
+  const students = seat.filter(r => r[2] === 'Student').length;
+  assert.equal(file.getSheetByName('By first name').rows().length - 1, students, 'By first name has every seated student once');
+  for (const name of ['Wren Eveningford', 'Nyx Eveningstone', 'Pike Eveningstone']) assert.ok(byTable.some(x => x.includes(' | ' + name + ' |')), name + ' is on the lists');
+  assert.ok(!byTable.some(x => x.includes(' | ' + off.name + ' |')), off.name + ' is not on the lists');
+});
+
+test('rows typed into SM Seating with junk emails are listed as seated but not coming, and come off', () => {
+  const b = book();
+  sort(b, 'first sort');
+  const s = b.sheet('SM Seating'), width = s.rows()[1].length;
+  const row = (name, kind, email) => { const r = Array(width).fill(''); r[0] = 2; r[1] = name; r[2] = kind; r[5] = email; return r; };
+  for (const r of [row('Typed Constructor', 'Student', 'constructor'), row('Typed Proto', 'Faculty', '__proto__'), row('Typed Guest', 'Guest', 'constructor'),
+    row('Typed Tostring', 'Guest', 'toString'), row('Typed Formula', 'Student', '=A1'), row('Typed Noemail', 'Student', '')]) addRow(b, 'SM Seating', r);
+  const state = load(b);
+  assert.equal(state.behind.extra.people, 6, 'all six typed rows are seated but not coming');
+  assert.equal(state.behind.waiting.people, 0);
+  const a = call(b, 'takeOff', sent(state, null, { keys: state.behind.extra.items.map(i => i.key) }), 'take the typed rows off');
+  assert.match(a.message, /^Took /);
+  assert.ok(!b.sheet('SM Seating').rows().some(r => /^Typed /.test(r[1])), 'all of them are off');
+  assert.deepEqual([a.state.behind.waiting.people, a.state.behind.extra.people], [0, 0]);
+  seatedOnce(b, 'after taking the typed rows off');
+});

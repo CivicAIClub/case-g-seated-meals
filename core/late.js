@@ -34,6 +34,9 @@ var SMLate = (function () {
     return false;
   }
   function sum(list) { var n = 0; list.forEach(function (x) { n += x.people; }); return n; }
+  // map[key] when map has its own key, else null. An id from the page can be any text, and
+  // "constructor" or "toString" would otherwise find the object's built-in functions.
+  function own(map, key) { return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : null; }
 
   // ---------- Who is behind ----------
 
@@ -50,9 +53,9 @@ var SMLate = (function () {
       var kind = norm(cell(row, idx.Kind)), email = norm(cell(row, idx.Email)), tableText = cell(row, idx.Table);
       var r = { i: i, key: SMMoves.keyOf(row, idx), name: name, kind: kind === 'guest' ? 'Guest' : kind === 'faculty' ? 'Faculty' : 'Student', form: cell(row, idx.Form),
         role: SMRead.roleOf(cell(row, idx.Role)), email: email, tableText: tableText, table: SMRead.wholeNumber(tableText), person: null, host: null };
-      if (r.kind === 'Guest') r.host = ctx.adultById[email] || null;
-      else if (r.kind === 'Faculty') r.person = ctx.adultById[email] || null;
-      else if (email) r.person = ctx.studentById[email] || null;
+      if (r.kind === 'Guest') r.host = own(ctx.adultById, email);
+      else if (r.kind === 'Faculty') r.person = own(ctx.adultById, email);
+      else if (email) r.person = own(ctx.studentById, email);
       else r.person = noEmail.filter(function (s) { return SMRead.nameKey(s.name) === SMRead.nameKey(name); })[0] || null;
       rows.push(r);
     }
@@ -76,7 +79,9 @@ var SMLate = (function () {
   // members, guests, unit, student, lock, key }; an extra item { key, kind, name, names, what,
   // people, table, rows }.
   function behind(ctx, values) {
-    var s = read(ctx, values), seatedAt = {}, guestRows = {}, used = {}, notComing = [], waiting = [], extra = [];
+    // Keyed by emails typed into SM Seating, which can be any text: maps with no built-in keys, so
+    // an Email of "constructor" is just an email nobody has.
+    var s = read(ctx, values), seatedAt = Object.create(null), guestRows = Object.create(null), used = Object.create(null), notComing = [], waiting = [], extra = [];
     s.rows.forEach(function (r) {
       if (r.kind === 'Guest') { (guestRows[r.email] = guestRows[r.email] || []).push(r); return; }
       if (r.person) { if (!seatedAt[r.person.id]) seatedAt[r.person.id] = r; return; }
@@ -133,7 +138,7 @@ var SMLate = (function () {
     // Guests whose host isn't coming and isn't seated.
     Object.keys(guestRows).forEach(function (email) {
       if (used[email]) return;
-      var rows = guestRows[email], host = ctx.allAdultById[email];
+      var rows = guestRows[email], host = own(ctx.allAdultById, email);
       extra.push({ key: 'guests:' + email, kind: 'Guest', rows: rows, people: rows.length, table: rows[0].tableText, what: 'Guest',
         names: rows.map(function (x) { return x.name; }), name: guestsName(rows.map(function (x) { return x.name; }), [host ? host.name : email || 'no host']) });
     });
@@ -343,7 +348,7 @@ var SMLate = (function () {
     r.notPlaced.forEach(function (p) { parts.push('No seat for ' + p.name + ': ' + p.problem); });
     if (r.notPlaced.some(function (p) { return p.noRoom; })) parts.push('Set another table in Set up, or pick a table by hand: click a table, then Add someone (it can go past its seats).');
     if (r.already.length && !r.placed.length) {
-      var seated = r.already.map(function (id) { return ctx.studentById[id] || ctx.adultById[id]; }).filter(Boolean).map(function (p) { return p.name; });
+      var seated = r.already.map(function (id) { return own(ctx.studentById, id) || own(ctx.adultById, id); }).filter(Boolean).map(function (p) { return p.name; });
       var other = r.already.length - seated.length;
       if (seated.length) parts.push(firstFive(seated) + (seated.length === 1 ? ' already has a seat.' : ' already have seats.'));
       if (other) parts.push(other === 1 ? 'The person picked has a seat already, or isn\'t coming. Reload the page.' : other + ' of the people picked have seats already, or aren\'t coming. Reload the page.');
@@ -365,20 +370,20 @@ var SMLate = (function () {
   // gone: [names or keys not in SM Seating] }.
   function takeOff(ctx, values, keys, o) {
     o = o || {};
-    var b = behind(ctx, values), idx = b.L.idx, drop = {}, done = {};
+    var b = behind(ctx, values), idx = b.L.idx, drop = {}, done = [];
     var out = { values: values, removed: [], addTo: [], roles: [], noRole: [], noFaculty: [], coming: [], gone: [] };
     function take(name, rows) {
       rows.forEach(function (r) { drop[r.i] = true; });
       out.removed.push({ name: name, table: rows[0].tableText, people: rows.length });
     }
     keys.forEach(function (key) {
-      if (done[key]) return;
-      done[key] = true;
+      if (done.indexOf(key) >= 0) return;
+      done.push(key);
       var ex = b.extra.filter(function (it) { return it.key === key; })[0];
       if (ex) { take(ex.name, ex.rows); return; }
       var mine = key ? b.rows.filter(function (r) { return r.key === key && r.kind !== 'Guest'; }) : [];
       if (!mine.length) {
-        var p = ctx.allStudentById[key] || ctx.allAdultById[key];
+        var p = own(ctx.allStudentById, key) || own(ctx.allAdultById, key);
         out.gone.push(p ? p.name : '');
         return;
       }
@@ -393,7 +398,9 @@ var SMLate = (function () {
     var copy = values.map(function (row) { return row.slice(); }), left = b.rows.filter(function (r) { return !drop[r.i]; });
     // Who waits instead, at each table that lost a waiter or assistant.
     b.rows.forEach(function (r) {
-      if (!drop[r.i] || r.kind !== 'Student' || !r.role || !r.person) return;
+      // r.person is null for a student who isn't coming any more (Take them off): they are
+      // replaced the same as one taken off from a table's panel.
+      if (!drop[r.i] || r.kind !== 'Student' || !r.role) return;
       var here = left.filter(function (x) { return x.tableText === r.tableText && x.kind === 'Student' && x.person && !x.role; });
       var next = SMSeat.nextInRole(ctx, here.map(function (x) { return x.person; }), r.role);
       if (!next) { out.noRole.push({ table: r.tableText, role: r.role }); return; }
