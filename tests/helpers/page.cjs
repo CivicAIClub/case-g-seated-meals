@@ -31,11 +31,14 @@ function pageScripts() {
 // The page itself (app.js and the views) in a sandbox, talking to a fake spreadsheet (from
 // loadBundle) the way google.script.run does: each call answers a moment later, as text. Nothing
 // is drawn: SM.render does nothing, so a test reads SM's own state (SM.draft, SM.stale, SM.notice)
-// and the HTML a view returns. Returns { SM, calls (the actions sent), fatal (errors shown) }.
+// and the HTML a view returns. Returns { SM, calls (the actions sent), fatal (errors shown),
+// click(action, attrs) (a click on a button with that data-action and those attributes),
+// frame() (the whole page as SM.render draws it: the top bar, the steps and the screen) }.
 function openPage(b) {
-  const nothing = () => {}, none = () => null;
+  const nothing = () => {}, none = () => null, listeners = {}, frame = { innerHTML: '' };
   const document = {
-    addEventListener: nothing, getElementById: none, querySelector: none, querySelectorAll: () => [],
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+    getElementById: id => (id === 'frame' ? frame : null), querySelector: none, querySelectorAll: () => [],
     body: { getAttribute: none, contains: () => false }, activeElement: null, execCommand: nothing
   };
   const calls = [];
@@ -54,11 +57,15 @@ function openPage(b) {
   const google = { script: { get run() { return runner(); } } };
   const context = vm.createContext({ document, window: { scrollTo: nothing }, navigator: {}, google, setTimeout, clearTimeout, setImmediate, console, Promise });
   for (const file of pageScripts()) vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
-  const SM = context.SM, fatal = [];
+  const SM = context.SM, fatal = [], draw = SM.render;
   SM.render = nothing;
   SM.toast = nothing;
   SM.fatal = (kind, message) => { fatal.push([kind, message]); };
-  return { SM, calls, fatal };
+  function click(action, attrs = {}) {
+    const el = { disabled: false, closest: none, getAttribute: n => (n === 'data-action' ? action : n in attrs ? String(attrs[n]) : null) };
+    listeners.click({ target: { closest: sel => (sel === '[data-action]' ? el : null) }, preventDefault: nothing });
+  }
+  return { SM, calls, fatal, click, frame: () => { draw(); return frame.innerHTML; } };
 }
 
 module.exports = { settingsOf, sent, openPage, pageScripts };

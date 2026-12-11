@@ -5,12 +5,35 @@
  * The lists file is a separate Google Sheet with only the four shared lists, so the main
  * spreadsheet (student data, faculty answers) is never shared. state.meal says whether it is
  * made, its link, and whether the seating changed since (stale).
+ *
+ * Dec 11: while someone coming has no seat, or someone seated isn't coming (state.behind), a
+ * notice above the lists says so, and making or updating the lists asks first.
  */
 (function () {
   'use strict';
   var ui = SM.ui, esc = SM.esc;
 
   var when = SM.when;
+
+  // Above the lists: the same sentences as on Seating, with the way there.
+  function behindNotice(state) {
+    var b = SM.behind(state), lines = [];
+    if (b.waiting.people) lines.push(SM.behindSentence('waiting', b.waiting.people));
+    if (b.extra.people) lines.push(SM.behindSentence('extra', b.extra.people));
+    if (!lines.length) return '';
+    return ui.notice({ tone: 'warn', lines: [lines.join(' ')], actions: ui.button('Go to Seating', { size: 'small', action: 'go', attrs: { 'data-view': 'seating' } }) });
+  }
+  // What the box asks before making the lists while someone is behind: "2 people who are coming
+  // aren't on these lists. Make the lists anyway?"
+  function behindQuestion(state, again) {
+    var b = SM.behind(state), w = b.waiting.people, x = b.extra.people, first;
+    if (!w && !x) return '';
+    var missing = w === 1 ? '1 person who is coming isn\'t' : w + ' people who are coming aren\'t';
+    var extra = x === 1 ? '1 person who isn\'t coming is' : x + ' people who aren\'t coming are';
+    if (w && x) first = missing + ' on these lists, and ' + (x === 1 ? '1 who isn\'t coming is.' : x + ' who aren\'t coming are.');
+    else first = (w ? missing : extra) + ' on these lists.';
+    return first + ' ' + (again ? 'Update' : 'Make') + ' the lists anyway?';
+  }
 
   function listsCard(state) {
     var meal = state.meal, busy = SM.busy === 'makeLists';
@@ -73,7 +96,7 @@
       var last = state.last;
       head = '<div class="view-head"><h1 id="view-title">Share</h1>' + SM.figures([[last.seated.students, 'students'], [last.seated.faculty, 'faculty'],
         last.seated.guests ? [last.seated.guests, last.seated.guests === 1 ? 'guest' : 'guests'] : null, [Object.keys(last.tables).length, 'tables']]) + '</div>';
-      return head + '<div class="grid-2"><div class="stack">' + listsCard(state) + '</div><div class="stack">' + printCard() + yearCard(state) + '</div></div>' +
+      return head + behindNotice(state) + '<div class="grid-2"><div class="stack">' + listsCard(state) + '</div><div class="stack">' + printCard() + yearCard(state) + '</div></div>' +
         (meal.sameTables ? '<p class="muted small" style="margin-top:var(--s4)">Everyone coming keeps their table from ' + esc(meal.sameTables.name) + '.</p>' : '');
     }
   });
@@ -81,11 +104,15 @@
   // ---------- What the buttons do ----------
 
   SM.on('makeLists', function () {
-    var again = SM.state.meal && SM.state.meal.listsMade;
-    SM.run('makeLists').then(function (answer) {
-      if (!answer) return;
-      SM.answered(answer, again ? 'Lists updated' : 'Lists made');
-    });
+    var again = SM.state.meal && SM.state.meal.listsMade, question = behindQuestion(SM.state, again);
+    function make() {
+      SM.run('makeLists').then(function (answer) {
+        if (!answer) return;
+        SM.answered(answer, again ? 'Lists updated' : 'Lists made');
+      });
+    }
+    if (!question) { make(); return; }
+    SM.dialog({ title: again ? 'Update the lists?' : 'Make the lists?', body: '<p>' + esc(question) + '</p>', confirm: again ? 'Update the lists' : 'Make the lists', onConfirm: make });
   });
 
   SM.on('copyListsLink', function () {
