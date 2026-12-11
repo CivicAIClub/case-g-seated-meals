@@ -50,6 +50,24 @@ Read the top first: how many students, faculty and guests are seated, at how man
 
 Click a table to see who sits there. To move someone, pick a new table next to their name. **Keep here** keeps a person at that table the next time you sort. The message at the bottom of the page has an **Undo** for your last move. **Find a person**, above the room, shows anyone's table.
 
+### Someone answered late
+
+![Seating after late answers](screens/18-seating-late-answers.png)
+
+When a faculty answer or a new student comes in after the Sort, Seating says so above the room ("2 people are coming but have no seat yet", with their names), and Seating has a small square in the steps bar.
+Press **Seat them**. Each person gets a seat at a table with room, with their household and guests, and nobody already seated moves.
+To pick the table yourself, click it, press **Add someone** and pick the name. They sit there even if the table is full, and the checks say so.
+If no table has room, it says how many seats are free and changes nothing: set another table in Set up, or use Add someone. Then update the lists on Share.
+
+![Add someone at a table](screens/19-add-someone.png)
+
+### Someone can't come after all
+
+Click their table and press **Not coming** beside their name. It asks first, then takes them off and adds them to Not coming for this meal. A faculty member's guests come off with them.
+If you added them on People instead, Seating says "1 person is seated but isn't coming". Press **Take them off**.
+If they were a waiter or assistant, the student at that table whose turn is next takes over, and the message names them. Nobody else moves.
+A table left with no faculty shows in the checks: move a faculty member there by hand. Then update the lists on Share.
+
 ## 4. Share
 
 ![The lists, made](screens/07-share-lists-made.png)

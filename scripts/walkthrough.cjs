@@ -8,7 +8,8 @@
 //    juniors and sophomores wait, two hand moves, make the lists, save to the year.
 // 2. A winter advisory dinner: groups kept together by advisory.
 // 3. A lunch with the same tables as the dinner before it.
-// Then the year, the phone view and the page for someone without access.
+// Then the year, the phone view and the page for someone without access, and (Dec 11) Seating
+// after late answers: who to seat and who to take off, and Add someone at a table.
 //
 // Everything runs on practice data (made-up people). Like scripts/screens.cjs, it needs Playwright
 // already installed on the computer (the club's cloud setup has it); npm test never runs this.
@@ -52,6 +53,18 @@ async function run() {
     await stranger.screenshot({ path: path.join(OUT, '17-no-access.png') });
     console.log('Saved docs/screens/17-no-access.png');
     await stranger.close();
+
+    // Answers that came in after the Sort (Dec 11): the notices above the room, then Add someone
+    // in a table's panel.
+    const late = await openPage(browser, errors, base + '/?state=late&fresh=1&view=seating', LAPTOP);
+    const lateStep = helpers(late);
+    await lateStep.shot('18-seating-late-answers');
+    await lateStep.click('.room [data-table="3"]');
+    await late.waitForSelector('#panel.is-open');
+    await lateStep.click('#panel [data-action="addSomeone"]');
+    await late.waitForSelector('#add-person-options:not([hidden])');
+    await lateStep.shot('19-add-someone');
+    await late.close();
   } finally {
     await browser.close();
     server.close();
