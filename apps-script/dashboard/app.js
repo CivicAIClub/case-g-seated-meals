@@ -226,14 +226,44 @@ var SM = (function () {
     if (!out.length) out.push(SM.ui.badge(c.pass === 1 ? '1 of 1 check passes' : c.pass + ' of ' + c.pass + ' checks pass', 'ok'));
     return out.join('');
   };
-  // A message at the top of a screen or card. o: { tone, lines: [...], actions }. tone is 'bad' or
-  // 'warn' for something to fix, 'ok' for a check that passes, and 'info' (the default) for a
-  // plain note, with an ink square: green, ochre and crimson are only for check results.
+  // A message at the top of a screen or card. o: { tone, lines: [...], detail, actions }. tone is
+  // 'bad' or 'warn' for something to fix, 'ok' for a check that passes, and 'info' (the default)
+  // for a plain note, with an ink square: green, ochre and crimson are only for check results.
+  // detail is a quieter line under the message (the names, say).
   SM.ui.notice = function (o) {
     var lines = o.lines || [], tone = o.tone || 'info';
     var body = lines.length === 1 ? '<p>' + esc(lines[0]) + '</p>' : '<p>' + esc(o.title || 'A few things to fix:') + '</p><ul>' + lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>';
+    if (o.detail) body += '<p class="notice-detail">' + esc(o.detail) + '</p>';
     return '<div class="notice is-' + esc(tone) + '" role="' + (tone === 'bad' ? 'alert' : 'status') + '">' + SM.ui.dot(tone) +
       '<div class="body">' + body + '</div>' + (o.actions || '') + '</div>';
+  };
+
+  // ---------- Who is behind the seating (Dec 11) ----------
+
+  // After a Sort, answers keep coming. state.behind (from the script) lists the people who are
+  // coming but have no seat yet (waiting) and the people seated who aren't coming (extra), each as
+  // { people, items }. Seating, Share and the steps say so until they are seated or taken off.
+  SM.behind = function (state) {
+    var b = (state || SM.state || {}).behind || {}, none = { people: 0, items: [] };
+    return { waiting: b.waiting || none, extra: b.extra || none, any: !!((b.waiting && b.waiting.people) || (b.extra && b.extra.people)) };
+  };
+  // "2 people are coming but have no seat yet." and "1 person is seated but isn't coming."
+  SM.behindSentence = function (kind, n) {
+    if (kind === 'waiting') return n === 1 ? '1 person is coming but has no seat yet.' : n + ' people are coming but have no seat yet.';
+    return n === 1 ? '1 person is seated but isn\'t coming.' : n + ' people are seated but aren\'t coming.';
+  };
+  // Their names: the first five, then "and 3 more".
+  SM.behindNames = function (items) {
+    var names = items.map(function (it) { return it.name; });
+    if (names.length > 5) return names.slice(0, 5).join(', ') + ' and ' + (names.length - 5) + ' more';
+    return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names.join('');
+  };
+  // The line under a title says what is waiting before the checks: "2 coming, no seat yet".
+  SM.ui.behindBadges = function (state) {
+    var b = SM.behind(state), out = '';
+    if (b.waiting.people) out += SM.ui.badge(b.waiting.people + ' coming, no seat yet', 'warn');
+    if (b.extra.people) out += SM.ui.badge(b.extra.people + ' seated, not coming', 'warn');
+    return out;
   };
   // An empty state: a title in the serif, a line or two, and at most one main button.
   SM.ui.empty = function (o) {
@@ -481,7 +511,9 @@ var SM = (function () {
     seatAnyway: 'Saving, a few seconds',
     move: 'Moving, a few seconds',
     keep: 'Keeping them here, a few seconds',
-    letGo: 'Letting them go, a few seconds'
+    letGo: 'Letting them go, a few seconds',
+    seatWaiting: 'Seating them, a few seconds',
+    takeOff: 'Taking them off, a few seconds'
   };
 
   // The settings as flat keys: event.<name>, rule.<id>.on, rule.<id>.value, rules.order and
@@ -642,7 +674,7 @@ var SM = (function () {
     if (!el) return;
     var text = { idle: '', saving: 'Saving…', saved: 'Saved', problem: 'Not saved' }[SM.saving] || '';
     // A move, keep or let go has no button of its own to say so: the top bar does.
-    if (/^(move|keep|letGo|removeNotComing)$/.test(SM.busy)) text = SM.BUSY_WORDS[SM.busy];
+    if (/^(move|keep|letGo|removeNotComing|seatWaiting|takeOff)$/.test(SM.busy)) text = SM.BUSY_WORDS[SM.busy];
     el.textContent = text;
     el.className = 'save-status' + (SM.saving === 'problem' && !SM.busy ? ' is-problem' : '');
   }
@@ -682,12 +714,14 @@ var SM = (function () {
     var list = steps();
     if (!list.some(function (v) { return v.name === SM.current; })) return '<nav class="steps" aria-label="Steps"><button type="button" class="step" data-action="go" data-view="' + esc(list.length ? list[0].name : 'setup') + '">← Back to ' + esc((SM.state.event || {}).name || 'the meal') + '</button></nav>';
     // "1 Set up · 2 People · 3 Seating · 4 Share": the number in the serif, in ink once the step
-    // is finished. The current step has a crimson rule under it.
+    // is finished. The current step has a crimson rule under it. A step whose flag says so gets a
+    // small square after its name (Seating, while someone waits for a seat or to come off).
     return '<nav class="steps" role="tablist" aria-label="Steps">' + list.map(function (v, i) {
-      var on = v.name === SM.current, done = v.done ? !!v.done(SM.state) : false;
+      var on = v.name === SM.current, done = v.done ? !!v.done(SM.state) : false, flag = v.flag ? v.flag(SM.state) : null;
       return (i ? '<span class="step-sep" aria-hidden="true">·</span>' : '') +
         '<button' + attrs({ type: 'button', class: 'step' + (done ? ' is-done' : ''), role: 'tab', 'aria-selected': on ? 'true' : 'false', 'data-action': 'go', 'data-view': v.name, id: 'step-' + v.name, tabindex: on ? 0 : -1 }) + '>' +
-        '<span class="step-num">' + (i + 1) + '</span>' + esc(v.label) + (done ? '<span class="sr-only"> (done)</span>' : '') + '</button>';
+        '<span class="step-num">' + (i + 1) + '</span>' + esc(v.label) + (flag ? SM.ui.dot(flag.tone) + '<span class="sr-only"> (' + esc(flag.words) + ')</span>' : '') +
+        (done ? '<span class="sr-only"> (done)</span>' : '') + '</button>';
     }).join('') + '</nav>';
   }
   // The phone layout: the meal's summary and the lists link, read-only.
@@ -695,7 +729,7 @@ var SM = (function () {
     var s = SM.state, p = s.people, last = s.last, meal = s.meal || {};
     var body = '<h1>' + esc(s.event.name) + '</h1><p class="phone-date label">' + esc(niceDate(s.event.date, true)) + '</p>';
     if (p) body += '<div class="phone-part">' + figures([[p.students, 'students'], [p.faculty, 'faculty'], p.guests ? [p.guests, p.guests === 1 ? 'guest' : 'guests'] : null, [p.tablesSet, 'tables']], { small: true }) + '</div>';
-    if (last) body += '<div class="phone-part">' + SM.ui.checkResults(last.counts) + '</div>';
+    if (last) body += '<div class="phone-part row-gap">' + SM.ui.behindBadges(s) + SM.ui.checkResults(last.counts) + '</div>';
     if (meal.listsUrl) body += '<div class="phone-part">' + SM.ui.linkButton('Open the lists', meal.listsUrl, { kind: 'primary' }) + '</div>';
     body += '<p class="phone-part muted small">To change this meal, open the link on a laptop.</p>';
     return '<div class="phone">' + body + '</div>';

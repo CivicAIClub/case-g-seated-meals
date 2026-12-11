@@ -197,3 +197,156 @@ test('the Get the dashboard link box is big enough to show the link and its butt
   const box = b.ui.shown.find(s => s.kind === 'modal');
   assert.ok(box.page.width >= 600 && box.page.height >= 460, box.page.width + ' x ' + box.page.height);
 });
+
+// ---------- Dec 11: who is behind the seating ----------
+
+// A screen's words, without the tags, as a person reads them.
+function words(html) { return html.replace(/<[^>]+>/g, ' ').replace(/&#(\d+);/g, (m, n) => String.fromCharCode(Number(n))).replace(/\s+/g, ' ').trim(); }
+// Waits for the action on its way (SM.run) to finish.
+async function settle(SM) { do { await new Promise(r => setImmediate(r)); } while (SM.busy); await new Promise(r => setImmediate(r)); }
+// A student added to Students after the Sort, made up from a Fall row.
+function addStudent(b, first, last) {
+  const tab = b.sheet('Students'), row = tab.data.find((r, i) => i > 0 && r[3] && r[6] === 'Fall').slice();
+  row[0] = first; row[1] = first; row[2] = last; row[3] = (first + '.' + last).toLowerCase() + '@example.org';
+  tab.data.push(row);
+}
+// The Seating step in the steps bar.
+function seatingStep(frame) { return frame.match(/<button[^>]*id="step-seating"[^>]*>[\s\S]*?<\/button>/)[0]; }
+
+test('Seating, Share and the steps say who is coming with no seat and who is seated but isn\'t coming', async () => {
+  const { b, page, SM, render } = await screens({ sorted: true });
+  const dialogs = [];
+  SM.dialog = o => dialogs.push(o);
+  SM.current = 'seating';
+  // Right after the Sort, nothing waits.
+  let seating = render('seating');
+  assert.doesNotMatch(words(seating), /no seat yet|isn't coming|Seat them|Take them off/);
+  assert.equal(SM.views.seating.flag(SM.state), null);
+  assert.doesNotMatch(seatingStep(page.frame()), /class="dot/);
+
+  // Two students are added to Students after the Sort.
+  addStudent(b, 'Lark', 'Lateson');
+  addStudent(b, 'Moss', 'Lateson');
+  await SM.api('load');
+  seating = render('seating');
+  assert.match(words(seating), /2 people are coming but have no seat yet\. Lark Lateson and Moss Lateson Seat them/);
+  assert.match(seating, /<div class="notice is-warn" role="status"><span class="dot is-warn"/, 'the notice style, with the ochre square');
+  assert.doesNotMatch(words(seating), /Take them off/);
+  // The line under the title says what is waiting before the checks.
+  const results = words(seating.match(/<div class="seat-results">([\s\S]*?)<\/div>/)[1]);
+  assert.match(results, /^2 coming, no seat yet \d/);
+  // The steps bar: a small ochre square on Seating, with words for a screen reader.
+  const step = seatingStep(page.frame());
+  assert.match(step, /<span class="dot is-warn" aria-hidden="true"><\/span><span class="sr-only"> \(someone to seat or take off\)<\/span>/);
+  // Share: the same sentence and the way to Seating, and a question before making the lists.
+  assert.match(words(render('share')), /2 people are coming but have no seat yet\. Go to Seating/);
+  page.click('makeLists');
+  assert.equal(dialogs.length, 1);
+  assert.equal(dialogs[0].title, 'Make the lists?');
+  assert.equal(words(dialogs[0].body), '2 people who are coming aren\'t on these lists. Make the lists anyway?');
+  dialogs[0].onConfirm();
+  await settle(SM);
+  assert.ok(SM.state.meal.listsMade, 'Make the lists still works');
+
+  // A seated student goes on Not coming.
+  const p = SM.state.seat.people.find(x => x.kind === 'Student' && !x.role);
+  await SM.run('addNotComing', { ids: [p.key], why: 'Sick', every: false });
+  seating = render('seating');
+  assert.match(words(seating), new RegExp('1 person is seated but isn\'t coming\\. ' + p.name + ' Take them off'));
+  assert.match(words(seating.match(/<div class="seat-results">([\s\S]*?)<\/div>/)[1]), /^2 coming, no seat yet 1 seated, not coming \d/);
+  assert.match(words(render('share')), /2 people are coming but have no seat yet\. 1 person is seated but isn't coming\. Go to Seating/);
+  page.click('makeLists');
+  assert.equal(dialogs[1].title, 'Update the lists?');
+  assert.equal(words(dialogs[1].body), '2 people who are coming aren\'t on these lists, and 1 who isn\'t coming is. Update the lists anyway?');
+
+  // Seat them, then Take them off: nothing waits, and the checks have the line to themselves.
+  page.click('seatWaiting');
+  await settle(SM);
+  assert.equal(SM.behind().waiting.people, 0);
+  seating = words(render('seating'));
+  assert.doesNotMatch(seating, /no seat yet|Seat them/);
+  assert.match(seating, /1 person is seated but isn't coming/);
+  assert.match(seatingStep(page.frame()), /class="dot is-warn"/, 'still flagged: someone to take off');
+  page.click('takeOffExtra');
+  await settle(SM);
+  seating = render('seating');
+  assert.doesNotMatch(words(seating), /no seat yet|isn't coming|Seat them|Take them off/);
+  assert.match(words(seating.match(/<div class="seat-results">([\s\S]*?)<\/div>/)[1]), /^\d+ of \d+ checks pass$|^\d+ checks? (fails?|needs? a look)/);
+  assert.equal(SM.views.seating.flag(SM.state), null);
+  assert.doesNotMatch(seatingStep(page.frame()), /class="dot/);
+  assert.equal(SM.state.meal.stale, true, 'Share says the lists are out of date');
+  assert.match(words(render('share')), /Out of date/);
+  assert.doesNotMatch(words(render('share')), /Go to Seating/);
+  page.click('makeLists');
+  await settle(SM);
+  assert.equal(dialogs.length, 2, 'no question when nobody is behind');
+  assert.equal(SM.state.meal.stale, false);
+});
+
+test('"1 person is" and "2 people are", and the names: the first five, then "and 3 more"', async () => {
+  const { SM } = await screens();
+  assert.equal(SM.behindSentence('waiting', 1), '1 person is coming but has no seat yet.');
+  assert.equal(SM.behindSentence('waiting', 2), '2 people are coming but have no seat yet.');
+  assert.equal(SM.behindSentence('extra', 1), '1 person is seated but isn\'t coming.');
+  assert.equal(SM.behindSentence('extra', 3), '3 people are seated but aren\'t coming.');
+  const items = ['Avery Testwood', 'Blake Samplefield', 'Casey Mockridge', 'Dana Fauxley', 'Emery Placeholt', 'Finley Draftmoor', 'Gray Demoton', 'Harper Stubbs'].map(name => ({ name }));
+  assert.equal(SM.behindNames(items.slice(0, 1)), 'Avery Testwood');
+  assert.equal(SM.behindNames(items.slice(0, 2)), 'Avery Testwood and Blake Samplefield');
+  assert.equal(SM.behindNames(items.slice(0, 5)), 'Avery Testwood, Blake Samplefield, Casey Mockridge, Dana Fauxley and Emery Placeholt');
+  assert.equal(SM.behindNames(items), 'Avery Testwood, Blake Samplefield, Casey Mockridge, Dana Fauxley, Emery Placeholt and 3 more');
+  // One person waiting, with their guests: "1 person" counts people, so a faculty member with two
+  // guests is "3 people".
+  const { b, SM: page } = await screens({ sorted: true });
+  b.sheet('Faculty list').data.push(['Sage Lateworth', 'sage.lateworth@example.org', '']);
+  b.sheet('Faculty').data.push(['12/02/2026 9:00:00', 'sage.lateworth@example.org', 'Lateworth, S', 'YES', 'NO', '2 non-faculty family member', '', '', '']);
+  await page.api('load');
+  assert.equal(JSON.stringify(page.behind().waiting.items.map(i => [i.name, i.people])), JSON.stringify([['Sage Lateworth (with 2 guests)', 3]]));
+  assert.match(words(page.views.seating.render(page.state, page.draft)), /3 people are coming but have no seat yet\. Sage Lateworth \(with 2 guests\) Seat them/);
+});
+
+test('a table\'s panel: Add someone when someone coming has no seat, and Not coming for each person, which asks first', async () => {
+  const { b, page, SM, render } = await screens({ sorted: true });
+  const dialogs = [], panels = [];
+  SM.dialog = o => dialogs.push(o);
+  SM.panel.open = o => panels.push(o);
+  SM.panel.isOpen = () => false;
+  SM.current = 'seating';
+  const guest = SM.state.seat.people.find(x => x.kind === 'Guest');
+  const host = SM.state.seat.people.find(x => x.kind === 'Faculty' && x.key === guest.host);
+  const guests = SM.state.seat.people.filter(x => x.kind === 'Guest' && x.host === host.key).length;
+  const num = Number(host.table);
+  page.click('openTable', { 'data-table': num });
+  let panel = panels.pop();
+  assert.equal(panel.title, 'Table ' + num);
+  assert.doesNotMatch(panel.body, /Add someone/, 'nobody waits, so there is nobody to add');
+  assert.equal((panel.body.match(/data-action="notComingPerson"/g) || []).length, SM.state.seat.people.filter(x => String(x.table) === String(num) && x.kind !== 'Guest').length, 'one Not coming button for each person, none for guests');
+
+  // A faculty member who can't come after all: the box asks, naming their guests.
+  page.click('notComingPerson', { 'data-key': host.key });
+  // "and their guest" for one, "and their 2 guests" for more (Check thread: not "their 1 guest").
+  assert.equal(dialogs[0].title, 'Take ' + host.name + ' and their ' + (guests === 1 ? 'guest' : guests + ' guests') + ' off table ' + num + '?');
+  assert.equal(words(dialogs[0].body), host.name + ' will be added to Not coming for this meal. ' + (guests === 1 ? 'Their guest comes' : 'Their guests come') + ' off with them.');
+  // A student: "They'll be added to Not coming for this meal."
+  const st = SM.state.seat.people.find(x => x.kind === 'Student' && String(x.table) === String(num));
+  page.click('notComingPerson', { 'data-key': st.key });
+  assert.equal(dialogs[1].title, 'Take ' + st.name + ' off table ' + num + '?');
+  assert.equal(words(dialogs[1].body), 'They\'ll be added to Not coming for this meal.');
+  dialogs[1].onConfirm();
+  await settle(SM);
+  assert.ok(!SM.state.seat.people.some(x => x.key === st.key), 'taken off');
+  assert.ok(b.sheet('Not attending').rows().some(r => r.includes(st.key)), 'and on Not coming');
+
+  // Someone is added after the Sort: the panel offers Add someone, then the name box.
+  addStudent(b, 'Lark', 'Lateson');
+  await SM.api('load');
+  page.click('openTable', { 'data-table': num });
+  panel = panels.pop();
+  assert.match(words(panel.body), /Add someone 1 person coming with no seat yet/);
+  page.click('addSomeone', { 'data-table': num });
+  panel = panels.pop();
+  assert.match(panel.body, /id="add-person"[^>]*role="combobox"[^>]*data-input="addType"/);
+  assert.match(words(panel.body), /Add someone to table \d+ .*They sit here even if the table is full/);
+  // Needs you: Seat them beside the person who has no seat (after Check again writes SM Needs you).
+  await SM.run('checkAgain');
+  assert.match(render('seating'), /<div class="title">Lark Lateson<\/div><div class="meta">Coming, but has no seat\. Seat them on Seating\.<\/div><\/div><button[^>]*data-action="seatWaiting"[^>]*data-id="lark\.lateson@example\.org"/);
+});

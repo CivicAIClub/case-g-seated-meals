@@ -7,6 +7,11 @@
  * The script sends state.last (the last Sort, from task 1), state.seat (everyone in SM Seating,
  * and how many were moved or kept by hand) and state.waiters. Hand changes go through SM_api:
  * move, keep and letGo (Task 2 in Main.gs); each one checks the seating again right away.
+ *
+ * Dec 11: state.behind lists who is coming with no seat yet and who is seated but isn't coming.
+ * A notice above the room seats them all (seatWaiting) or takes them all off (takeOff); a table's
+ * panel can add one person there (Add someone) or take one person off (Not coming). Nobody else
+ * moves.
  */
 (function () {
   'use strict';
@@ -14,6 +19,8 @@
   // The table open in the side panel (its ring stays on the map) and the person found by name.
   // Both start over when another meal is in progress.
   var selected = null, found = null, shownMeal = null;
+  // The table whose panel shows the Add someone box.
+  var addingAt = null;
 
   function tone(result) { return /^pass$/i.test(result) ? 'ok' : /^warning$/i.test(result) ? 'warn' : /^fail$/i.test(result) ? 'bad' : 'quiet'; }
   // A check's result in words on the page: Passes, Needs a look, Fails (SM Check says Pass,
@@ -73,7 +80,8 @@
 
   function summary(state) {
     var last = state.last, c = last.counts, hand = state.seat || { moved: 0, kept: 0 };
-    var result = ui.checkResults(c);
+    // Who is waiting comes first: the checks only look at the people who are seated.
+    var result = ui.behindBadges(state) + ui.checkResults(c);
     var handLine = [hand.moved ? SM.plural(hand.moved, 'person', 'people') + ' moved by hand' : '', hand.kept ? hand.kept + ' kept in place' : ''].filter(Boolean).join(' · ');
     var buttons = '<div class="row-gap">' + ui.button('Check again', { kind: 'plain', action: 'checkAgain', busy: SM.busy === 'checkAgain', disabled: !!SM.busy, aria: 'Check again after changing SM Seating in the spreadsheet', attrs: { title: 'After changing SM Seating in the spreadsheet' } }) +
       ui.button('Shuffle', { action: 'shuffle', busy: SM.busy === 'shuffle', disabled: !!SM.busy, aria: 'Shuffle: sort again with a different shuffle' }) +
@@ -82,6 +90,21 @@
     var meta = [last.run ? 'Sorted ' + SM.when(last.run.time) + ' by ' + last.run.who : '', same ? 'Same tables as ' + same.name : '', handLine].filter(Boolean).join(' · ');
     return '<section class="card" aria-label="The last sort"><div class="seat-summary"><div><div class="seat-results">' + result + '</div>' +
       '<p class="muted small seat-meta">' + esc(meta) + '</p></div>' + buttons + '</div></section>';
+  }
+
+  // Above the room: who is coming with no seat yet, and who is seated but isn't coming, each with
+  // one button that seats them all, or takes them all off.
+  function behindNotices(state) {
+    var b = SM.behind(state), out = '';
+    if (b.waiting.people) {
+      out += ui.notice({ tone: 'warn', lines: [SM.behindSentence('waiting', b.waiting.people)], detail: SM.behindNames(b.waiting.items),
+        actions: ui.button('Seat them', { kind: 'primary', size: 'small', action: 'seatWaiting', busy: SM.busy === 'seatWaiting', disabled: !!SM.busy }) });
+    }
+    if (b.extra.people) {
+      out += ui.notice({ tone: 'warn', lines: [SM.behindSentence('extra', b.extra.people)], detail: SM.behindNames(b.extra.items),
+        actions: ui.button('Take them off', { size: 'small', action: 'takeOffExtra', busy: SM.busy === 'takeOff', disabled: !!SM.busy }) });
+    }
+    return out ? '<div class="behind">' + out + '</div>' : '';
   }
 
   function findBox() {
@@ -117,12 +140,24 @@
   function needFix(n) {
     var text = (n[2] || '') + ' ' + (n[0] || '');
     var who = (SM.state.directory || []).filter(function (p) { return p.name === n[1]; });
+    if (n[0] === 'Coming, no seat') {
+      var w = behindItem('waiting', n[1]);
+      return w ? ui.button('Seat them', { size: 'small', action: 'seatWaiting', disabled: !!SM.busy, attrs: { 'data-id': w.id }, aria: 'Seat ' + w.name }) : '';
+    }
+    if (n[0] === 'Seated, not coming') {
+      var x = behindItem('extra', n[1]);
+      return x ? ui.button('Take off', { size: 'small', action: 'takeOffExtra', disabled: !!SM.busy, attrs: { 'data-key': x.key }, aria: 'Take ' + x.name + ' off' }) : '';
+    }
     if (/add them to Not attending/i.test(text) && who.length === 1) return ui.button('Not coming', { size: 'small', action: 'needNotComing', attrs: { 'data-id': who[0].id } });
     // Left out because of what they wrote: People has "Seat them anyway".
     if (/^Left out: wrote/.test(n[2] || '')) return ui.button('Open People', { size: 'small', action: 'go', attrs: { 'data-view': 'people' } });
     if (/faculty form|Faculty list|Colleague|guest/i.test(text)) return ui.tabLink('Faculty', 'Open answers', { size: 'small' });
     if (/No faculty at this table/i.test(text)) return ui.button('Open table', { size: 'small', action: 'openTable', attrs: { 'data-table': String(n[1]).replace(/\D+/g, '') } });
     return '';
+  }
+  // The item of state.behind's waiting or extra list that a name belongs to.
+  function behindItem(kind, name) {
+    return SM.behind()[kind].items.filter(function (it) { return it.name === name || (it.names || []).indexOf(name) >= 0; })[0];
   }
   function needsCard(last) {
     if (!last.needs.count) return ui.card({ title: 'Needs you', body: '<p class="muted">Nothing needs a person right now.</p>' });
@@ -165,15 +200,41 @@
     return p.locked ? ui.button('Let go', { size: 'small', kind: 'plain', action: 'letGo', disabled: !!SM.busy, attrs: { 'data-key': p.key }, aria: 'Let ' + p.name + ' go: they can move when you sort again' })
       : ui.button('Keep here', { size: 'small', kind: 'plain', action: 'keepPerson', disabled: !!SM.busy, attrs: { 'data-key': p.key }, aria: 'Keep ' + p.name + ' at this table when you sort again' });
   }
+  // Seated, but not coming: their key is in state.behind's extra list.
+  function notComing(p) { return !!p.key && SM.behind().extra.items.some(function (it) { return it.key === p.key; }); }
+  // Takes a person off this table, with their guests. Someone still coming goes on Not coming for
+  // this meal too; the box asks first.
+  function offButton(p) {
+    var out = notComing(p);
+    return ui.button(out ? 'Take off' : 'Not coming', { size: 'small', kind: 'plain', action: 'notComingPerson', disabled: !!SM.busy, attrs: { 'data-key': p.key },
+      aria: out ? 'Take ' + p.name + ' off this table: they aren\'t coming' : p.name + ' isn\'t coming: take them off this table' });
+  }
   function personRow(p) {
     var marks = [];
+    if (notComing(p)) marks.push(ui.badge('Not coming', 'warn'));
     if (p.role) marks.push(ui.badge(p.role, 'info'));
     if (p.locked) marks.push(ui.badge('Kept here', 'quiet'));
     if (p.moved) marks.push(ui.badge('Moved by hand', 'quiet'));
     var guest = p.kind === 'Guest';
     var what = p.kind === 'Student' ? ui.formChip(p.form) : ui.kindChip(p.kind);
     return '<li class="list-row person-row' + (found && found.key === p.key && p.key ? ' is-found' : '') + '"><div class="main"><div class="person-line"><span class="title">' + esc(p.name) + '</span>' + what + marks.join('') + '</div>' +
-      (guest ? '<div class="meta">Moves with their host.</div>' : '<div class="person-actions">' + moveSelect(p) + keepButton(p) + '</div>') + '</div></li>';
+      (guest ? '<div class="meta">Moves with their host.</div>' : '<div class="person-actions">' + moveSelect(p) + keepButton(p) + offButton(p) + '</div>') + '</div></li>';
+  }
+  // People coming with no seat who can sit at this table (not those kept at, or sitting with
+  // their household at, another one).
+  function addable(num) {
+    return SM.behind().waiting.items.filter(function (it) { return it.table === null || it.table === undefined || String(it.table) === String(num); });
+  }
+  // Add someone: a button, then the name box with the people coming who have no seat.
+  function addPart(num) {
+    var list = addable(num);
+    if (!list.length) return '';
+    if (addingAt !== num) {
+      return '<div class="panel-add">' + ui.button('Add someone', { size: 'small', action: 'addSomeone', disabled: !!SM.busy, attrs: { 'data-table': String(num) },
+        aria: 'Add someone who is coming but has no seat to table ' + num }) + '<span class="muted small">' + esc(SM.plural(list.length, 'person', 'people') + ' coming with no seat yet') + '</span></div>';
+    }
+    return '<div class="panel-add">' + ui.combobox({ id: 'add-person', label: 'Add someone to table ' + num, placeholder: 'Name of someone coming with no seat', input: 'addType', listLabel: 'People coming with no seat' }) +
+      '<p class="muted small">They sit here even if the table is full. Their household and guests come with them.</p></div>';
   }
   function tablePanel(num) {
     var t = SM.state.tables.filter(function (x) { return x.num === num; })[0];
@@ -186,8 +247,10 @@
       body = '<h3 class="subhead">Adults and guests</h3>' + (adults.length ? '<ul class="list">' + adults.map(personRow).join('') + '</ul>' : '<p class="muted small">No faculty at this table. Move one here from another table.</p>') +
         '<h3 class="subhead">Students</h3><ul class="list">' + students.map(personRow).join('') + '</ul>';
     }
+    body = addPart(num) + body;
     var n = everyone.length;
     SM.panel.open({ key: 'table-' + num, title: 'Table ' + num, sub: n + ' of ' + SM.plural(t.seats, 'seat') + (n > t.seats ? ' · ' + (n - t.seats) + ' too many' : '') + (t.row ? ' · row ' + t.row : ''), body: body });
+    if (addingAt === num) showAddable(num);
   }
   function checkPanel(i) {
     var r = SM.state.last.check[i];
@@ -205,14 +268,15 @@
   SM.view('seating', {
     label: 'Seating', step: 3,
     done: function (state) { return !!state.last && !state.last.counts.fail; },
+    flag: function (state) { return state.last && SM.behind(state).any ? { tone: 'warn', words: 'someone to seat or take off' } : null; },
     render: function (state, draft) {
       var mealId = state.meal ? state.meal.id : '';
-      if (mealId !== shownMeal) { shownMeal = mealId; selected = null; found = null; }
+      if (mealId !== shownMeal) { shownMeal = mealId; selected = null; found = null; addingAt = null; }
       var last = state.last;
       var head = '<div class="view-head"><h1 id="view-title">Seating</h1>' + (last ? SM.figures([[last.seated.students, 'students'], [last.seated.faculty, 'faculty'],
         last.seated.guests ? [last.seated.guests, last.seated.guests === 1 ? 'guest' : 'guests'] : null, [Object.keys(last.tables).length, 'tables']]) : '') + '</div>';
       if (!last) return head + emptyState(state);
-      return head + '<div class="stack">' + summary(state) + '<div class="grid-2"><div class="stack">' + roomCard(state, draft) + waitersCard(state) + '</div><div class="stack">' + checksCard(state.last) + needsCard(state.last) + '</div></div></div>' +
+      return head + '<div class="stack">' + summary(state) + behindNotices(state) + '<div class="grid-2"><div class="stack">' + roomCard(state, draft) + waitersCard(state) + '</div><div class="stack">' + checksCard(state.last) + needsCard(state.last) + '</div></div></div>' +
         '<div class="view-foot">' + ui.button('Next: Share', { kind: 'primary', action: 'go', attrs: { 'data-view': 'share' } }) + '</div>';
     }
   });
@@ -251,6 +315,7 @@
     var n = Number(el.getAttribute('data-table'));
     if (!n) return;
     if (SM.current !== 'seating') { SM.go('seating'); }
+    if (selected !== n) addingAt = null;
     selected = n;
     SM.render();
     tablePanel(selected);
@@ -288,9 +353,61 @@
   });
   SM.on('needNotComing', function (el) {
     SM.run('addNotComing', { ids: [el.getAttribute('data-id')], why: 'Said so on the faculty form', every: false }).then(function (answer) {
-      if (SM.answered(answer, false)) SM.toast(answer.message + ' Sort again to give their seat to someone else.');
+      if (SM.answered(answer, false)) SM.toast(answer.message + ' Take them off at the top of Seating to free their seat.');
     });
   });
+
+  // ---------- Seat someone, or take someone off (Dec 11) ----------
+
+  // Seat them: everyone coming with no seat, or one (data-id, from Needs you), at tables the tool
+  // picks. Nobody already seated moves.
+  SM.on('seatWaiting', function (el) {
+    var id = el.getAttribute('data-id'), ids = id ? [id] : SM.behind().waiting.items.map(function (it) { return it.id; });
+    if (!ids.length) return;
+    SM.run('seatWaiting', { ids: ids }).then(function (answer) { afterChange(answer); });
+  });
+  // Take them off: everyone seated who isn't coming, or one (data-key).
+  SM.on('takeOffExtra', function (el) {
+    var key = el.getAttribute('data-key'), keys = key ? [key] : SM.behind().extra.items.map(function (it) { return it.key; });
+    if (!keys.length) return;
+    SM.run('takeOff', { keys: keys }).then(function (answer) { afterChange(answer); });
+  });
+  // Not coming, in a table's panel: asks, then takes them off (with their guests) and adds them to
+  // Not coming for this meal.
+  SM.on('notComingPerson', function (el) {
+    var key = el.getAttribute('data-key'), p = person(key);
+    if (!p) return;
+    var out = notComing(p), guests = p.kind === 'Faculty' ? peopleAt(p.table).filter(function (g) { return g.kind === 'Guest' && g.host === key; }).length : 0;
+    var who = guests ? p.name + ' and their ' + (guests === 1 ? 'guest' : guests + ' guests') : p.name;
+    var lines = out ? ['They aren\'t coming, so their seat can go to someone else.']
+      : [guests ? p.name + ' will be added to Not coming for this meal. ' + (guests === 1 ? 'Their guest comes' : 'Their guests come') + ' off with them.' : 'They\'ll be added to Not coming for this meal.'];
+    SM.dialog({
+      title: 'Take ' + who + ' off table ' + p.table + '?',
+      body: lines.map(function (l) { return '<p>' + esc(l) + '</p>'; }).join(''),
+      confirm: 'Take off',
+      onConfirm: function () { SM.run('takeOff', { keys: [key], notComing: true }).then(function (answer) { afterChange(answer); }); }
+    });
+  });
+  // Add someone, in a table's panel: the name box, with everyone who can sit there to start.
+  SM.on('addSomeone', function (el) {
+    addingAt = Number(el.getAttribute('data-table')) || null;
+    if (addingAt) tablePanel(addingAt);
+  });
+  var addList = [];
+  function showAddable(num, typed) {
+    var input = document.getElementById('add-person');
+    if (!input) return;
+    var all = addable(num);
+    addList = typed && typed.trim() ? SM.suggest(typed, all, 6) : all.slice(0, 6);
+    ui.options(input, addList.map(function (it) { return { text: it.name, meta: it.what + (it.people > 1 ? ' · ' + SM.plural(it.people, 'seat') : '') }; }), function (i) {
+      var it = addList[i];
+      if (!it) return;
+      addingAt = null;
+      SM.run('seatWaiting', { ids: [it.id], table: num }).then(function (answer) { afterChange(answer); });
+    });
+    input.focus();
+  }
+  SM.onInput('addType', function (el) { if (addingAt) showAddable(addingAt, el.value); });
 
   // ---------- Find a person ----------
 

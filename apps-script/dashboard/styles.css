@@ -200,6 +200,7 @@ h3 { color: var(--muted); }
 .step-num { font-family: var(--serif); font-size: var(--display-20); font-weight: var(--regular); letter-spacing: 0; text-transform: none; line-height: 1; color: var(--muted); }
 .step.is-done .step-num, .step[aria-selected="true"] .step-num { color: var(--ink); }
 .step-sep { color: var(--faint); }
+.step .dot { align-self: center; }
 
 /* The sheet: each screen is one white page with a hairline edge, on paper. */
 .view {
@@ -425,6 +426,9 @@ textarea.input { height: auto; min-height: 96px; padding: var(--s2) var(--s3); r
 .notice .dot { margin-top: 8px; }
 .notice .body { flex: 1; }
 .notice ul { margin: var(--s1) 0 0; padding-left: var(--s5); }
+.notice .notice-detail { margin-top: var(--s1); color: var(--muted); font-size: var(--text-13); }
+/* Seating's notices about who is behind (Dec 11) sit together, above the room. */
+.behind .notice:last-child { margin-bottom: 0; }
 
 /* Big numbers: a band of serif numerals with small labels under them. */
 .figures { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s3) var(--s6); margin: 0; padding: 0; list-style: none; }
@@ -685,7 +689,10 @@ li:first-child > .row-button { border-top: 0; }
 .person-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); }
 .person-row .meta { margin-top: var(--s1); }
 .person-row.is-found { background: var(--paper); margin: 0 calc(-1 * var(--s3)); padding-left: var(--s3); padding-right: var(--s3); }
-.person-actions { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s2); }
+.person-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin-top: var(--s2); }
+/* Add someone, at the top of a table's panel. */
+.panel-add { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding-bottom: var(--s4); margin-bottom: var(--s4); border-bottom: var(--hairline); }
+.panel-add .field { flex: 1 1 100%; margin: 0; }
 
 /* ---------- Share, New meal and The year ---------- */
 

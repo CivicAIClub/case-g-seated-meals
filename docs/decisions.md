@@ -362,6 +362,47 @@ Testing the live dashboard on the real data (about 350 students, with Students a
 - Looking at the pictures: on Set up, a rule that is on but waits for the other sort (Split groups with Mix the forms; the two form rules with Keep groups together) was the same gray as a rule that is off, so gray didn't mean off. Now only an off rule is gray; one that waits keeps ink words, and its gray note line ("Only used when groups are kept together.") says why. Every other on/off control read clearly at a glance: switches by knob side, track and word, checkboxes by the crimson box and check, choice cards by the border and dot, and tables by solid or dashed circles with a legend.
 - The fake spreadsheet now keeps a date that can't be (2026-02-30) as text, as Sheets does, instead of rolling it over to March 2.
 
+### Dec 11: seat one person
+
+Late answers for Candlelight: Mr. Gibbs needs to add one person to a table, or take one off, with nobody else moving, and the dashboard must say when someone coming has no seat. The code is `core/late.js` (no Sheets calls) and the "Dec 11" section of `Main.gs`.
+
+**Who is behind.**
+
+- Every time the page loads, the script compares who is coming (the same answer Sort uses) with SM Seating, from tabs it already read for the page. No action reads more tabs than before (`tests/reads.test.cjs`).
+- Coming, no seat: faculty a household at a time, with their guests; students one at a time. A seated faculty member whose guest count went up has the new guests waiting, at their table.
+- Seated, not coming: anyone on Not coming, anyone who answered No or wrote they won't be there, anyone who left Students, and guests past a guest count that went down (the bottom rows of that host's guests). A faculty member who isn't coming is listed with their guests.
+- SM Needs you gets one row per person, first in the tab: "Coming, but has no seat. Seat them on Seating." and "Seated at table 12, but not coming. Take them off on Seating." Someone Sort couldn't seat (Could not seat) isn't listed again.
+
+**Seat them.**
+
+- New rows go at the bottom of SM Seating, not beside their table, so every row already there keeps its cells and its row number. The shared lists sort by table, so the order in SM Seating doesn't show anywhere.
+- The tool picks only tables set for this meal with room for the whole group. Someone in Locked seats, or whose household is already seated, goes to that table, and is refused with a plain reason when it is full.
+- Faculty: the family rule first, as Sort keeps it (it gives way when no table can keep it), then a table with a colleague they asked for, then one with a colleague who shares their last name, then the fewest faculty, then not their table number from last time (when that rule is on), then the fewest people. In the Together sort, their group's tables come first.
+- Students: in the Together sort, their group's tables first. Then the table where adding them keeps the rules in force best (the highest-ranked rule decides, as in Sort), then the emptiest table, then the most free seats.
+- Ties go by the room's turn order for this Seed, so the same answers always give the same seats. Several at once go in this order: those with a table already theirs, faculty bringing family, other faculty, then students form by form.
+- Late seating doesn't think about new faculty and mentors, or the Festival Chorus. The checks say if a rule isn't met.
+- New people are never made waiters or assistants: every table has its own already.
+- Add someone (a table's panel) seats them at that table even past its seats, flagged by the seats check the way a hand move is. It lists only people who can sit at that table.
+- With no room, nothing is written for that person, and the message says how many seats are free in all. Anyone who did fit is seated.
+
+**Take them off.**
+
+- Take them off (the notice) only takes off people who aren't coming. Not coming (a table's panel) takes off anyone, after asking, and adds a Not attending row for this meal with the reason "Taken off on Seating".
+- A waiter or assistant who comes off is replaced by the student at that table with no role, in a form that waits, who is next by Sort's fairness rule: fewest times this school year, then not at the last meal, then the shuffle. With nobody who can, the role stays empty and the existing check says so.
+- A table left with no faculty is flagged by the existing check. Nobody is moved to fix it.
+- Taking someone off twice says they aren't seated any more and writes nothing. Their Locked seats rows stay (a lock only counts while they are coming).
+
+**The page.**
+
+- Seating: one notice per list above the room, the first five names then "and 3 more", and one button each. The line under the title shows "2 coming, no seat yet" and "1 seated, not coming" before the checks, which only look at people who are seated.
+- The steps bar puts a small ochre square after Seating while either list has anyone.
+- Share shows the same sentences with Go to Seating. Make the lists and Update the lists ask first: "2 people who are coming aren't on these lists. Make the lists anyway?" With both lists: "2 people who are coming aren't on these lists, and 1 who isn't coming is."
+- After Not coming from SM Needs you, the message used to say "Sort again to give their seat to someone else". It now says to take them off at the top of Seating, since Sort again moves everyone.
+- Both actions check again afterwards and end their message with the checks in words ("18 of 18 checks pass."). Share then says the lists are out of date.
+- Pictures: `06-table-after-moves.png` was retaken (each person has Not coming), and `18-seating-late-answers.png` and `19-add-someone.png` are new, from the preview's `?state=late`. The rest came out pixel for pixel the same.
+
+Left alone, as the plan said: a missing-one-dinner note carrying over to the next meal, matching emails with typos, and the "a few seconds" wording when adding to Not coming.
+
 ## Done checklist
 
 - [x] npm test passes locally, and every test file in the spec exists.
