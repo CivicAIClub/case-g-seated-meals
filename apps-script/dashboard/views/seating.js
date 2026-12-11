@@ -378,9 +378,9 @@
     var key = el.getAttribute('data-key'), p = person(key);
     if (!p) return;
     var out = notComing(p), guests = p.kind === 'Faculty' ? peopleAt(p.table).filter(function (g) { return g.kind === 'Guest' && g.host === key; }).length : 0;
-    var who = guests ? p.name + ' and their ' + SM.plural(guests, 'guest') : p.name;
+    var who = guests ? p.name + ' and their ' + (guests === 1 ? 'guest' : guests + ' guests') : p.name;
     var lines = out ? ['They aren\'t coming, so their seat can go to someone else.']
-      : [guests ? p.name + ' will be added to Not coming for this meal. Their guests come off with them.' : 'They\'ll be added to Not coming for this meal.'];
+      : [guests ? p.name + ' will be added to Not coming for this meal. ' + (guests === 1 ? 'Their guest comes' : 'Their guests come') + ' off with them.' : 'They\'ll be added to Not coming for this meal.'];
     SM.dialog({
       title: 'Take ' + who + ' off table ' + p.table + '?',
       body: lines.map(function (l) { return '<p>' + esc(l) + '</p>'; }).join(''),

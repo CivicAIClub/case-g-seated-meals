@@ -729,7 +729,7 @@ var SM = (function () {
     var s = SM.state, p = s.people, last = s.last, meal = s.meal || {};
     var body = '<h1>' + esc(s.event.name) + '</h1><p class="phone-date label">' + esc(niceDate(s.event.date, true)) + '</p>';
     if (p) body += '<div class="phone-part">' + figures([[p.students, 'students'], [p.faculty, 'faculty'], p.guests ? [p.guests, p.guests === 1 ? 'guest' : 'guests'] : null, [p.tablesSet, 'tables']], { small: true }) + '</div>';
-    if (last) body += '<div class="phone-part">' + SM.ui.behindBadges(s) + SM.ui.checkResults(last.counts) + '</div>';
+    if (last) body += '<div class="phone-part row-gap">' + SM.ui.behindBadges(s) + SM.ui.checkResults(last.counts) + '</div>';
     if (meal.listsUrl) body += '<div class="phone-part">' + SM.ui.linkButton('Open the lists', meal.listsUrl, { kind: 'primary' }) + '</div>';
     body += '<p class="phone-part muted small">To change this meal, open the link on a laptop.</p>';
     return '<div class="phone">' + body + '</div>';

@@ -323,8 +323,9 @@ test('a table\'s panel: Add someone when someone coming has no seat, and Not com
 
   // A faculty member who can't come after all: the box asks, naming their guests.
   page.click('notComingPerson', { 'data-key': host.key });
-  assert.equal(dialogs[0].title, 'Take ' + host.name + ' and their ' + guests + ' guest' + (guests === 1 ? '' : 's') + ' off table ' + num + '?');
-  assert.equal(words(dialogs[0].body), host.name + ' will be added to Not coming for this meal. Their guests come off with them.');
+  // "and their guest" for one, "and their 2 guests" for more (Check thread: not "their 1 guest").
+  assert.equal(dialogs[0].title, 'Take ' + host.name + ' and their ' + (guests === 1 ? 'guest' : guests + ' guests') + ' off table ' + num + '?');
+  assert.equal(words(dialogs[0].body), host.name + ' will be added to Not coming for this meal. ' + (guests === 1 ? 'Their guest comes' : 'Their guests come') + ' off with them.');
   // A student: "They'll be added to Not coming for this meal."
   const st = SM.state.seat.people.find(x => x.kind === 'Student' && String(x.table) === String(num));
   page.click('notComingPerson', { 'data-key': st.key });
