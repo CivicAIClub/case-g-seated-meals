@@ -22,6 +22,7 @@ const STATES = {
   empty: 'practice data and one past dinner, not sorted yet',
   sorted: 'after a Sort',
   problems: 'after hand moves that break two checks',
+  late: 'after a Sort, then late answers: two people to seat, one to take off',
   blank: 'a new spreadsheet with no student list'
 };
 
@@ -52,7 +53,7 @@ function makeSession(state, as, url) {
   } else {
     b.context.SM_getDashboardLink();
   }
-  if (state === 'sorted' || state === 'problems') {
+  if (state === 'sorted' || state === 'problems' || state === 'late') {
     b.ui.answers.push({ text: 'Practice run in the preview' });
     b.context.SM_sort();
   }
@@ -63,8 +64,24 @@ function makeSession(state, as, url) {
     b.context.SM_checkAgain();
   }
   b.options.web = true;
+  if (state === 'late') addLateAnswers(b);
   if (as) b.setUser(as);
   return b;
+}
+// Answers that come in after the Sort (Dec 11), so Seating says who to seat and who to take off:
+// a faculty member who hadn't answered answers Yes, a new student is added to Students, and a
+// seated junior goes on Not coming for this meal.
+function addLateAnswers(b) {
+  const email = b.context.SMPractice.make().planted.facultyNoAnswer[0];
+  const words = b.sheet('Faculty list').rows().find(r => r[1] === email)[0].split(' ');
+  const f = b.sheet('Faculty');
+  f.getRange(f.getLastRow() + 1, 1, 1, 9).setValues([['12/09/2026 8:30:00', email, words.slice(1).join(' ') + ', ' + words[0].charAt(0), 'YES', 'NO', 'No Guests', '', 'No preference',
+    'I prefer to sit with family or a veteran colleague']]);
+  const s = b.sheet('Students'), row = s.rows().find((r, i) => i > 0 && r[3] && r[6] === 'Fall').slice();
+  row[0] = 'Lark'; row[1] = 'Lark'; row[2] = 'Lateson'; row[3] = 'lark.lateson@example.org';
+  s.getRange(s.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  const seated = b.sheet('SM Seating').rows().slice(2).find(r => r[2] === 'Student' && r[3] === 'Junior' && !r[4] && r[5]);
+  b.context.SM_api('addNotComing', JSON.stringify({ ids: [String(seated[5]).toLowerCase()], why: 'Sick', every: false }));
 }
 // Two practice faculty who wrote they won't be there, so People shows "Not coming, from what
 // they wrote": one in their only answer, one in an earlier answer that a later one doesn't repeat.

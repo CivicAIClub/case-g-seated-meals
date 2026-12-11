@@ -43,6 +43,8 @@ The top bar names the meal in progress, with a menu for **New meal** and **The y
 - **New meal** asks for a name and a date, and which settings to start from (this meal's, a past meal's, or the usual ones). For a lunch rotation, **Same tables as** keeps everyone at their table from a meal saved to the year and picks new waiters. Festival Chorus faculty are seated at any meal not named Candlelight. If this meal's seating isn't saved to the year yet, it asks first.
 - **The year** lists every meal (an earlier one opens read-only, with its settings), how many students of each form have waited this year, and where the data comes from.
 
+**Late answers, without sorting again.** Answers keep coming after a Sort: a faculty member answers the form, a student is added to Students, someone goes on Not coming. Seating compares who is coming with SM Seating every time it loads and says so above the room: "2 people are coming but have no seat yet" with **Seat them**, and "1 person is seated but isn't coming" with **Take them off**. The steps bar marks Seating, SM Needs you has a row for each person, and Share asks before making the lists. Seat them puts each person (with their household and guests) at a table with room, and Take them off removes their rows (a waiter is replaced by the student at that table whose turn is next). Nobody else moves: new rows go at the bottom of SM Seating, and every row already there stays as it was. A table's panel also has **Add someone** (seat a person at that table, even past its seats) and **Not coming** beside each person (take them off and add them to Not coming for this meal). Both check again right away, so Share says the lists are out of date.
+
 On a phone, the link shows a short read-only summary of the meal in progress and a link to its lists.
 
 Two people can have it open at once. Writing takes turns: if someone else is sorting, the page says "Someone else is sorting right now. Try again in a minute." SM Run log records the signed-in person's email, with an optional note. Changes save on their own, and the top bar says "Saved". It asks first only before something that's hard to undo, like replacing a seating or saving to the year.
@@ -208,7 +210,7 @@ npm run bundle    # rebuilds paste-into-apps-script/SeatedMeals.gs after changin
 npm run preview   # the dashboard on http://localhost:8787 with practice data, no Google account needed
 ```
 
-`npm run preview` runs the page in your browser against the fake spreadsheet the tests use, loaded with fresh practice data. Add `?state=empty` (nothing sorted), `?state=sorted` or `?state=problems` (a hand edit that breaks a check). `/kit` shows every part of the page's look (the colors, type, buttons, sections, the room map and so on) in one place. Other options: `?as=someone@example.org` to be a person without access, `?fail=accounts` for the multi-account card, `?delay=2000` to see the loading state, `?view=seating` to start on a step. It never touches Google. To save one screenshot, run `node scripts/screens.cjs 'seating=/?state=sorted&view=seating'`; `node scripts/walkthrough.cjs` walks a whole year (Candlelight, an advisory dinner, a same-tables lunch) and saves every picture in `docs/screens/`. Both start their own preview and use Playwright if the computer has it (it is not one of the repo's dependencies).
+`npm run preview` runs the page in your browser against the fake spreadsheet the tests use, loaded with fresh practice data. Add `?state=empty` (nothing sorted), `?state=sorted`, `?state=problems` (a hand edit that breaks a check) or `?state=late` (answers that came in after the Sort: two people to seat, one to take off). `/kit` shows every part of the page's look (the colors, type, buttons, sections, the room map and so on) in one place. Other options: `?as=someone@example.org` to be a person without access, `?fail=accounts` for the multi-account card, `?delay=2000` to see the loading state, `?view=seating` to start on a step. It never touches Google. To save one screenshot, run `node scripts/screens.cjs 'seating=/?state=sorted&view=seating'`; `node scripts/walkthrough.cjs` walks a whole year (Candlelight, an advisory dinner, a same-tables lunch) and saves every picture in `docs/screens/`. Both start their own preview and use Playwright if the computer has it (it is not one of the repo's dependencies).
 
 There are no dependencies and no environment variables, so there is no `.env.example` yet. Add one the moment a credential or ID is needed.
 
@@ -225,6 +227,7 @@ case-g-seated-meals/
 │   ├── panel.js               ← the dashboard's settings: tabs to page, and page to cells
 │   ├── attendance.js          ← People: pasted lists, Not coming, who can wait
 │   ├── moves.js               ← moving and keeping seats by hand in SM Seating
+│   ├── late.js                ← late answers: who has no seat or isn't coming, seat them or take them off
 │   ├── meals.js               ← SM Meals, New meal, Same tables as, the year
 │   └── lists.js               ← each meal's lists file and the print list
 ├── apps-script/
