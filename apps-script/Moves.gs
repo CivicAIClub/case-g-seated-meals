@@ -38,7 +38,9 @@ var SMMoves = (function () {
   }
   function isGuest(row, idx) { return norm(cell(row, idx.Kind)) === 'guest'; }
 
-  // Everyone in SM Seating, for the page: { key, name, kind, form, role, table, locked, moved, why }.
+  // Everyone in SM Seating, for the page: { key, name, kind, form, role, table, locked, moved, why },
+  // and for a guest, host: their host's key (so the page can say a faculty member's guests come
+  // off with them).
   function people(values) {
     if (!values || !values.length) return [];
     var L = layout(values), idx = L.idx, out = [];
@@ -46,8 +48,10 @@ var SMMoves = (function () {
       var name = cell(row, idx.Name);
       if (!name) return;
       var why = cell(row, idx.Why);
-      out.push({ key: keyOf(row, idx), name: name, kind: cell(row, idx.Kind) || 'Student', form: cell(row, idx.Form), role: SMRead.roleOf(cell(row, idx.Role)),
-        table: cell(row, idx.Table), locked: /^y/i.test(cell(row, idx.Locked)), moved: why.indexOf(MOVED) === 0, why: why });
+      var p = { key: keyOf(row, idx), name: name, kind: cell(row, idx.Kind) || 'Student', form: cell(row, idx.Form), role: SMRead.roleOf(cell(row, idx.Role)),
+        table: cell(row, idx.Table), locked: /^y/i.test(cell(row, idx.Locked)), moved: why.indexOf(MOVED) === 0, why: why };
+      if (isGuest(row, idx)) p.host = cell(row, idx.Email).toLowerCase();
+      out.push(p);
     });
     return out;
   }
@@ -149,5 +153,5 @@ var SMMoves = (function () {
   // Locked seats rows for this meal. A "Same tables as" meal's own locks (in memory) don't count.
   function keptCount(locks) { return locks.filter(function (L) { return !L.sameTables; }).length; }
 
-  return { MOVED: MOVED, KEPT: KEPT, layout: layout, people: people, move: move, keep: keep, letGo: letGo, handCounts: handCounts, keptCount: keptCount };
+  return { MOVED: MOVED, KEPT: KEPT, layout: layout, keyOf: keyOf, rowsOf: rowsOf, people: people, move: move, keep: keep, letGo: letGo, handCounts: handCounts, keptCount: keptCount };
 }());

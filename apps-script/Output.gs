@@ -20,7 +20,9 @@ var SMOutput = (function () {
   };
   var CHECK_HEADERS = ['Rule', 'Result', 'Details'];
   var NEEDS_HEADERS = ['Section', 'Name', 'Email', 'Problem'];
-  var NEEDS_ORDER = ['Data problems', 'Past event', 'Lock problems', 'Could not seat', 'Tables without an adult'];
+  // Coming with no seat, and seated but not coming, come first: they are fixed on Seating one
+  // person at a time, and the dashboard shows the first five rows (Dec 11).
+  var NEEDS_ORDER = ['Coming, no seat', 'Seated, not coming', 'Data problems', 'Past event', 'Lock problems', 'Could not seat', 'Tables without an adult'];
   var RUN_LOG_HEADERS = ['Time', 'Who and why', 'Event', 'Date', 'Sort', 'Seed', 'Rules as used', 'Students', 'Faculty', 'Tables', 'Rules not fully met'];
   var TAB_ORDER = ['SM Seating', 'SM By first name', 'SM By form', 'SM By table', 'SM Faculty', 'SM Check', 'SM Needs you'];
   var SHORT = { forms: 'forms', perForm: 'per form', tablemates: 'no repeat tablemates', waited: 'a waiter before', neighbors: 'neighbors',
@@ -186,6 +188,17 @@ var SMOutput = (function () {
   function checkMessage(result) {
     return 'Checked: ' + plural(result.check.failures, 'failure') + ', ' + plural(result.check.warnings, 'warning') + '. Read SM Check.';
   }
+  // The checks in the dashboard's words, for the message after a hand change: "18 of 18 checks
+  // pass." or "1 check fails and 2 need a look." (the page's SM.ui.checkResults says the same).
+  function checkWords(check) {
+    var pass = 0, look = 0, fail = 0;
+    check.rows.forEach(function (r) { if (r.result === 'Pass') pass++; else if (r.result === 'Warning') look++; else if (r.result === 'Fail') fail++; });
+    if (!fail && !look) return pass === 1 ? '1 of 1 check passes.' : pass + ' of ' + pass + ' checks pass.';
+    var out = [];
+    if (fail) out.push(plural(fail, 'check') + (fail === 1 ? ' fails' : ' fail'));
+    if (look) out.push((fail ? look : plural(look, 'check')) + (look === 1 ? ' needs' : ' need') + ' a look');
+    return out.join(' and ') + '.';
+  }
   function plural(n, word, many) { return SMRead.plural(n, word, many); }
   // The finish message for Add a past event to history. Rows that matched nobody are counted on
   // their own, because people who graduated or left are expected there.
@@ -205,6 +218,6 @@ var SMOutput = (function () {
     RUN_LOG_HEADERS: RUN_LOG_HEADERS, TAB_ORDER: TAB_ORDER,
     safeCell: safeCell, grid: grid, columnLetter: columnLetter, allTabs: allTabs, seatingTab: seatingTab, byTableTab: byTableTab,
     byFirstTab: byFirstTab, byFormTab: byFormTab, facultyTab: facultyTab, checkTab: checkTab, needsTab: needsTab,
-    runLogRow: runLogRow, sortMessage: sortMessage, checkMessage: checkMessage, pastEventMessage: pastEventMessage
+    runLogRow: runLogRow, sortMessage: sortMessage, checkMessage: checkMessage, checkWords: checkWords, pastEventMessage: pastEventMessage
   };
 }());

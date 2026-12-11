@@ -17,7 +17,8 @@ const { sent, settingsOf } = require('./helpers/page.cjs');
 // Reads per action on Dec 10, after the speed work, on the practice data with one past event and
 // one faculty member who wrote they're on leave. From Seat them anyway on, the meal has a row in
 // SM Meals, which the model reads too (one more read). Before (PR 9) the same actions read 12 to
-// 56 tabs; the PR has the table.
+// 56 tabs; the PR has the table. Seating someone late and taking someone off came on Dec 11, as
+// fast as a move (Take someone off also writes Not attending, which the model reads).
 const MOST = {
   'Open the dashboard, before a Sort': 10,
   'Change a setting': 11,
@@ -34,6 +35,8 @@ const MOST = {
   'Move a person': 16,
   'Keep in place': 17,
   'Let go': 17,
+  'Seat someone who answered late': 16,
+  'Take someone off': 17,
   'Make the lists': 16,
   'Print': 15,
   'The year': 15,
@@ -43,7 +46,7 @@ const MOST = {
 };
 // Models built per action: one at most, two when the action writes a tab the model reads (the
 // state after the write must show it), none for a question.
-const BUILDS = { 'Not coming: add': 2, 'Seat them anyway': 2, 'Sort again? (the question)': 0, 'Save to the year? (the question)': 0 };
+const BUILDS = { 'Not coming: add': 2, 'Seat them anyway': 2, 'Take someone off': 2, 'Sort again? (the question)': 0, 'Save to the year? (the question)': 0 };
 
 function book() {
   const b = loadBundle();
@@ -124,6 +127,12 @@ test('every action reads each tab at most once unless it wrote it, builds the mo
   act('Move a person', 'move', { key: p.key, to });
   act('Keep in place', 'keep', { key: p.key });
   act('Let go', 'letGo', { key: p.key });
+  // Dec 11: a student added to Students after the Sort is seated, then can't come after all.
+  const st = t.b.sheet('Students'), late = st.rows().find((r, i) => i > 0 && r[3] && r[6] === 'Fall').slice();
+  late[0] = 'Lark'; late[1] = 'Lark'; late[2] = 'Lateson'; late[3] = 'lark.lateson@example.org';
+  st.getRange(st.getLastRow() + 1, 1, 1, late.length).setValues([late]);
+  assert.equal(act('Seat someone who answered late', 'seatWaiting', { ids: ['lark.lateson@example.org'] }).seated, 1);
+  assert.equal(act('Take someone off', 'takeOff', { keys: ['lark.lateson@example.org'], notComing: true }).removed, 1);
   act('Make the lists', 'makeLists', sent(state));
   act('Print', 'printList', {});
   act('The year', 'year', {});

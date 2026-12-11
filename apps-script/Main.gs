@@ -326,10 +326,15 @@ function smEnoughSeats_() {
 // ---------- Check again ----------
 
 function smCheckAgain_() {
+  return SMOutput.checkMessage(smCheckResult_());
+}
+// Checks SM Seating as it is now and rewrites SM Check, SM Needs you and the shared tabs. Returns
+// SMSeat.checkAgain's answer, so a message can say how the checks came out.
+function smCheckResult_() {
   var model = smModel_(), seating = SMRead.readSeating(smTab_('SM Seating'));
   var result = SMSeat.checkAgain(model, seating), out = SMOutput.allTabs(model, result, false);
   SMOutput.TAB_ORDER.forEach(function (name) { if (out[name]) writeTab_(name, out[name]); });
-  return SMOutput.checkMessage(result);
+  return result;
 }
 
 // ---------- The dashboard: its own link, and inside the spreadsheet ----------
@@ -592,8 +597,12 @@ SM_ACTIONS.seatAnyway = { write: true, run: function (input) {
 
 // Writes a changed SM Seating and checks it, the same as Check again.
 function smTask2Seating_(values) {
+  return SMOutput.checkMessage(smSeatingChecked_(values));
+}
+// The same, returning the check (SMSeat.checkAgain's answer) instead of its message.
+function smSeatingChecked_(values) {
   writeTab_('SM Seating', { rows: values, bold: [SMMoves.layout(values).headerRow + 1], freeze: SMMoves.layout(values).headerRow + 1 });
-  return smCheckAgain_();
+  return smCheckResult_();
 }
 
 // Moves a person to another table. input: { key, to, why (Undo only: their Why before) }.
@@ -797,6 +806,76 @@ function smApiPrintList_() {
   return { print: { title: ev.name, date: ev.date, tables: SMLists.printBlocks(now.out['SM By table']) } };
 }
 // ======== End of Task 3 ========
+
+// ======== Dec 11: seat one person, or take one off ========
+// Answers keep coming after a Sort: a late faculty answer, a new student, someone who can't come
+// after all. Sort again would move everyone, so these seat the people who are coming and have no
+// seat, or take off the people who are seated and aren't coming, and nobody else moves
+// (core/late.js). Both rewrite SM Seating and check again, like a hand move, so Share says the
+// lists are out of date.
+
+// Who is behind (state.behind): the people coming with no seat, and the people seated who aren't
+// coming. Made from SM Seating and who's coming, which the other parts read already, so it reads
+// nothing more.
+SM_STATE_PARTS.push(function (tabs, state) {
+  var seating = tabs['SM Seating'];
+  if (!seating) return;
+  var ctx;
+  try { ctx = smComing_(); } catch (e) { return; }
+  state.behind = SMLate.forPage(SMLate.behind(ctx, seating));
+});
+
+// What the page sent as a list of ids or keys: text only, at most SM_LATE_MOST of them.
+var SM_LATE_MOST = 500;
+function smLateList_(v) {
+  if (!Array.isArray(v) || !v.length || v.length > SM_LATE_MOST || v.some(function (x) { return typeof x !== 'string'; })) return null;
+  return v;
+}
+
+// Seats people who are coming and have no seat. input: { ids (each person's id, as state.behind
+// has it), table (optional: the table picked by hand, in Add someone) }. Without a table the tool
+// picks one for each. The new rows go at the bottom of SM Seating, so no row already there changes.
+// When no table has room, it says so and writes nothing.
+SM_ACTIONS.seatWaiting = { write: true, run: function (input) {
+  var ids = smLateList_(input.ids);
+  if (!ids) return { problems: ['Pick at least one person to seat.'] };
+  var num = null;
+  if (input.table !== undefined && input.table !== null && input.table !== '') {
+    num = SMRead.wholeNumber(input.table);
+    if (isNaN(num)) return { problems: ['Pick a table to seat them at.'] };
+  }
+  var stop = smTask2Save_(input);
+  if (stop) return stop;
+  var seating = smTab_('SM Seating');
+  if (!seating) return { stopped: 'Nobody is seated yet. Sort first; everyone coming is seated then.' };
+  var ctx = smComing_(), r = SMLate.seat(ctx, seating, ids, { table: num }), message = SMLate.seatMessage(ctx, r);
+  if (!r.placed.length) return r.notPlaced.length ? { stopped: message } : { message: message };
+  var chk = smSeatingChecked_(r.values);
+  return { message: message + ' ' + SMOutput.checkWords(chk.check), seated: r.placed.length };
+} };
+
+// Takes people off SM Seating, each with their guests. input: { keys (as state.behind and
+// state.seat have them), notComing }. Without notComing only people who aren't coming come off
+// (Take them off). With it (Not coming, in a table's panel) the person comes off and goes on Not
+// coming for this meal too. A waiter or assistant who comes off is replaced at their table.
+SM_ACTIONS.takeOff = { write: true, run: function (input) {
+  var keys = smLateList_(input.keys);
+  if (!keys) return { problems: ['Pick at least one person to take off.'] };
+  var stop = smTask2Save_(input);
+  if (stop) return stop;
+  var seating = smTab_('SM Seating');
+  if (!seating) return { message: 'Nobody is seated yet, so there is nobody to take off. Nothing changed.' };
+  var model = smModel_(), ctx = smComing_(), r = SMLate.takeOff(ctx, seating, keys, { notComing: input.notComing === true });
+  var message = SMLate.takeOffMessage(r, model.event.name);
+  if (!r.removed.length) return { message: message };
+  if (r.addTo.length) {
+    var items = r.addTo.map(function (p) { return SMAttendance.notComingItem(p, 'Taken off on Seating', model.event.name); });
+    addPeopleRows_('Not attending', SMAttendance.rowsFor('Not attending', smTab_('Not attending'), items));
+  }
+  var chk = smSeatingChecked_(r.values);
+  return { message: message + ' ' + SMOutput.checkWords(chk.check), removed: r.removed.length };
+} };
+// ======== End of Dec 11 ========
 
 // ---------- History ----------
 

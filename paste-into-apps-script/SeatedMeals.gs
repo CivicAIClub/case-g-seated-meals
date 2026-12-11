@@ -1578,6 +1578,7 @@ var SMSeat = (function () {
 
   function couldNotSeat(ctx, p, why) {
     ctx.needs.push({ section: 'Could not seat', name: p.name, email: p.email || '', problem: why });
+    (ctx.couldNot = ctx.couldNot || {})[p.id] = true;
   }
 
   // Spreads adult units so each table gets close to Adults per table, filling tables evenly:
@@ -2114,16 +2115,29 @@ var SMSeat = (function () {
   function formAllowed(s, list) {
     return !list || list.indexOf(SMRead.norm(s.form)) >= 0 || list.indexOf(SMRead.norm(s.formRaw)) >= 0;
   }
-  // At each table, picks the waiters, then the assistants: the student who has waited the fewest
-  // times this school year, then one who didn't wait at the last event, then shuffle order.
+  // Who waits first: the student who has waited the fewest times this school year, then one who
+  // didn't wait at the last event, then shuffle order. Sort uses it, and so does taking a waiter
+  // off the seating (nextInRole).
+  function fairOrder(ctx) {
+    var count = ctx.waiting.countById, last = ctx.waiting.lastIds;
+    return function (a, b) { return (count[a.id] || 0) - (count[b.id] || 0) || (last[a.id] ? 1 : 0) - (last[b.id] ? 1 : 0) || byKey(a, b); };
+  }
+  // The student among `students` (prepared, coming) who would wait next in `role` ('Waiter' or
+  // 'Assistant'): in a form that waits in that role, with no role yet, first by fairOrder. Null
+  // when nobody can.
+  function nextInRole(ctx, students, role) {
+    var forms = role === 'Waiter' ? ctx.ev.waiterForms : ctx.ev.assistantForms;
+    return students.filter(function (s) { return formAllowed(s, forms); }).sort(fairOrder(ctx))[0] || null;
+  }
+  // At each table, picks the waiters, then the assistants, in fairOrder.
   function pickWaiters(ctx, board, students) {
-    var count = ctx.waiting.countById, last = ctx.waiting.lastIds, byTable = {};
+    var byTable = {};
     students.forEach(function (s) {
       s.role = '';
       var num = board.at[s.id];
       if (num !== undefined) (byTable[num] = byTable[num] || []).push(s);
     });
-    function fairer(a, b) { return (count[a.id] || 0) - (count[b.id] || 0) || (last[a.id] ? 1 : 0) - (last[b.id] ? 1 : 0) || byKey(a, b); }
+    var fairer = fairOrder(ctx);
     ctx.tables.forEach(function (tb) {
       var list = byTable[tb.num] || [];
       list.filter(function (s) { return formAllowed(s, ctx.ev.waiterForms); }).sort(fairer).slice(0, ctx.ev.waitersPerTable).forEach(function (s) { s.role = 'Waiter'; });
@@ -2132,6 +2146,24 @@ var SMSeat = (function () {
   }
 
   // ---------- The working list ----------
+
+  // A guest's name in SM Seating: the name their host gave, or "Guest of <host>".
+  function guestName(g) { return g.named ? g.name : 'Guest of ' + g.host.name; }
+  // A host's guests as SM Seating has them (rows: guest rows with the host's email) against the
+  // guests their answer says are coming (expected: the unit's guests of that host). Rows match
+  // guests by name, and only the count decides: missing is the guests coming with no row (named
+  // ones first), extra the rows past the count (rows no guest's name matches, from the bottom).
+  function splitGuests(expected, rows) {
+    var left = rows.slice(), unmatched = [];
+    expected.forEach(function (g) {
+      var k = SMRead.nameKey(guestName(g)), at = -1;
+      for (var i = 0; i < left.length && at < 0; i++) if (SMRead.nameKey(left[i].name) === k) at = i;
+      if (at >= 0) left.splice(at, 1); else unmatched.push(g);
+    });
+    var over = rows.length - expected.length, under = expected.length - rows.length;
+    var extra = over > 0 ? left.slice(left.length - over) : [];
+    return { missing: under > 0 ? unmatched.slice(0, under) : [], extra: extra };
+  }
 
   function whyFor(u, m) {
     if (u.locked) return u.why;
@@ -2144,7 +2176,7 @@ var SMSeat = (function () {
     ctx.units.forEach(function (u) {
       if (u.table === null) return;
       u.members.forEach(function (m) { rows.push({ table: u.table, tableText: String(u.table), name: m.name, kind: 'Faculty', form: '', role: '', email: m.email, locked: u.locked, why: whyFor(u, m), person: m }); });
-      u.guests.forEach(function (g) { rows.push({ table: u.table, tableText: String(u.table), name: g.named ? g.name : 'Guest of ' + g.host.name, kind: 'Guest', form: '', role: '', email: g.host.email, locked: u.locked, why: 'Guest of ' + g.host.name, host: g.host }); });
+      u.guests.forEach(function (g) { rows.push({ table: u.table, tableText: String(u.table), name: guestName(g), kind: 'Guest', form: '', role: '', email: g.host.email, locked: u.locked, why: 'Guest of ' + g.host.name, host: g.host }); });
     });
     ctx.students.forEach(function (s) {
       var num = board.at[s.id];
@@ -2189,12 +2221,18 @@ var SMSeat = (function () {
   function check(ctx, rows, includeNotes) {
     identify(ctx, rows);
     var out = [], needs = [], board = new Board(ctx), seatsOf = {}, bad = { seat: [], inUse: [], over: [], adult: [], household: [], locks: [], roles: [] };
+    // Coming with no seat, and seated but not coming (an answer that came after the Sort, say): one
+    // SM Needs you row per person, with what to do on Seating (Dec 11). Someone Sort couldn't seat
+    // is already under Could not seat, with why.
+    var couldNot = ctx.couldNot || {};
+    function waitingNeed(name, email) { needs.push({ section: 'Coming, no seat', name: name, email: email || '', problem: 'Coming, but has no seat. Seat them on Seating.' }); }
+    function extraNeed(r) { needs.push({ section: 'Seated, not coming', name: r.name, email: r.email || '', problem: 'Seated at table ' + r.tableText + ', but not coming. Take them off on Seating.' }); }
     rows.forEach(function (r) {
       var tb = ctx.tableByNum[r.table];
       if (!tb) bad.inUse.push(where(r) + r.name + ' is at table "' + r.tableText + '", which is not in use.');
       var kind = SMRead.norm(r.kind);
       if (kind === 'guest') {
-        if (!r.host) bad.household.push(where(r) + 'guest "' + r.name + '" has no faculty host who is coming with the email "' + r.email + '".');
+        if (!r.host) { bad.household.push(where(r) + 'guest "' + r.name + '" has no faculty host who is coming with the email "' + r.email + '".'); extraNeed(r); }
         if (tb) board.t[tb.num].used++;
         return;
       }
@@ -2202,6 +2240,7 @@ var SMSeat = (function () {
       if (!p) {
         var known = SMRead.norm(r.email) && (ctx.allStudentById[SMRead.norm(r.email)] || ctx.allAdultById[SMRead.norm(r.email)]);
         bad.seat.push(where(r) + r.name + (known ? ' is not attending.' : ' is not anyone in Students or the faculty who are coming.'));
+        extraNeed(r);
         if (tb) board.t[tb.num].used++;
         return;
       }
@@ -2215,7 +2254,12 @@ var SMSeat = (function () {
       var list = seatsOf[id];
       if (list.length > 1) bad.seat.push(list[0].name + ' is seated ' + list.length + ' times (' + list.map(function (r) { return r.row ? 'row ' + r.row : 'table ' + r.tableText; }).join(', ') + ').');
     });
-    ctx.students.concat(ctx.adults).forEach(function (p) { if (!seatsOf[p.id]) bad.seat.push(p.name + ' is coming but has no seat.'); });
+    ctx.students.concat(ctx.adults).forEach(function (p) {
+      if (seatsOf[p.id]) return;
+      bad.seat.push(p.name + ' is coming but has no seat.');
+      var u = ctx.unitOf[p.id];
+      if (!couldNot[p.id] && !(u && u.members.some(function (m) { return couldNot[m.id]; }))) waitingNeed(p.name, p.email);
+    });
 
     var adultsComing = ctx.adults.length;
     ctx.tables.forEach(function (tb) {
@@ -2232,6 +2276,9 @@ var SMSeat = (function () {
         var mine = rows.filter(function (r) { return r.host === m; }), home = seatsOf[m.id] ? seatsOf[m.id][0].table : null;
         var expected = m.guestSeats;
         if (mine.length !== expected) bad.household.push(m.name + ' has ' + plural(expected, 'guest seat') + ' but ' + plural(mine.length, 'guest row') + ' in the list.');
+        var split = splitGuests(u.guests.filter(function (g) { return g.host === m; }), mine);
+        if (!u.members.some(function (x) { return couldNot[x.id]; })) split.missing.forEach(function (g) { waitingNeed(guestName(g), m.email); });
+        split.extra.forEach(extraNeed);
         mine.forEach(function (r) { if (home !== null && r.table !== home) bad.household.push(where(r) + r.name + ' is at table ' + r.tableText + ', not with ' + m.name + ' at table ' + home + '.'); });
       });
     });
@@ -2363,7 +2410,8 @@ var SMSeat = (function () {
     return finish(ctx, rows, false);
   }
 
-  return { fnv: fnv, prepare: prepare, Board: Board, scoreTable: scoreTable, improvedAt: improvedAt, sort: sort, check: check, checkAgain: checkAgain, neighborsInOneRow: neighborsInOneRow };
+  return { fnv: fnv, prepare: prepare, Board: Board, scoreTable: scoreTable, improvedAt: improvedAt, sort: sort, check: check, checkAgain: checkAgain, neighborsInOneRow: neighborsInOneRow,
+    nextInRole: nextInRole, guestName: guestName, splitGuests: splitGuests };
 }());
 
 // Generated from core/output.js by npm run bundle. Edit core/output.js, then rebuild.
@@ -2388,7 +2436,9 @@ var SMOutput = (function () {
   };
   var CHECK_HEADERS = ['Rule', 'Result', 'Details'];
   var NEEDS_HEADERS = ['Section', 'Name', 'Email', 'Problem'];
-  var NEEDS_ORDER = ['Data problems', 'Past event', 'Lock problems', 'Could not seat', 'Tables without an adult'];
+  // Coming with no seat, and seated but not coming, come first: they are fixed on Seating one
+  // person at a time, and the dashboard shows the first five rows (Dec 11).
+  var NEEDS_ORDER = ['Coming, no seat', 'Seated, not coming', 'Data problems', 'Past event', 'Lock problems', 'Could not seat', 'Tables without an adult'];
   var RUN_LOG_HEADERS = ['Time', 'Who and why', 'Event', 'Date', 'Sort', 'Seed', 'Rules as used', 'Students', 'Faculty', 'Tables', 'Rules not fully met'];
   var TAB_ORDER = ['SM Seating', 'SM By first name', 'SM By form', 'SM By table', 'SM Faculty', 'SM Check', 'SM Needs you'];
   var SHORT = { forms: 'forms', perForm: 'per form', tablemates: 'no repeat tablemates', waited: 'a waiter before', neighbors: 'neighbors',
@@ -2554,6 +2604,17 @@ var SMOutput = (function () {
   function checkMessage(result) {
     return 'Checked: ' + plural(result.check.failures, 'failure') + ', ' + plural(result.check.warnings, 'warning') + '. Read SM Check.';
   }
+  // The checks in the dashboard's words, for the message after a hand change: "18 of 18 checks
+  // pass." or "1 check fails and 2 need a look." (the page's SM.ui.checkResults says the same).
+  function checkWords(check) {
+    var pass = 0, look = 0, fail = 0;
+    check.rows.forEach(function (r) { if (r.result === 'Pass') pass++; else if (r.result === 'Warning') look++; else if (r.result === 'Fail') fail++; });
+    if (!fail && !look) return pass === 1 ? '1 of 1 check passes.' : pass + ' of ' + pass + ' checks pass.';
+    var out = [];
+    if (fail) out.push(plural(fail, 'check') + (fail === 1 ? ' fails' : ' fail'));
+    if (look) out.push((fail ? look : plural(look, 'check')) + (look === 1 ? ' needs' : ' need') + ' a look');
+    return out.join(' and ') + '.';
+  }
   function plural(n, word, many) { return SMRead.plural(n, word, many); }
   // The finish message for Add a past event to history. Rows that matched nobody are counted on
   // their own, because people who graduated or left are expected there.
@@ -2573,7 +2634,7 @@ var SMOutput = (function () {
     RUN_LOG_HEADERS: RUN_LOG_HEADERS, TAB_ORDER: TAB_ORDER,
     safeCell: safeCell, grid: grid, columnLetter: columnLetter, allTabs: allTabs, seatingTab: seatingTab, byTableTab: byTableTab,
     byFirstTab: byFirstTab, byFormTab: byFormTab, facultyTab: facultyTab, checkTab: checkTab, needsTab: needsTab,
-    runLogRow: runLogRow, sortMessage: sortMessage, checkMessage: checkMessage, pastEventMessage: pastEventMessage
+    runLogRow: runLogRow, sortMessage: sortMessage, checkMessage: checkMessage, checkWords: checkWords, pastEventMessage: pastEventMessage
   };
 }());
 
@@ -3447,6 +3508,441 @@ var SMAttendance = (function () {
   return { waiters: waiters, directory: directory, choices: choices, lines: lines, cleanLine: cleanLine, matchList: matchList, rowsFor: rowsFor, notComingItem: notComingItem, notComing: notComing, summary: summary };
 }());
 
+// Generated from core/late.js by npm run bundle. Edit core/late.js, then rebuild.
+/*
+ * Seated Meals: someone answered late, or can't come after all (Dec 11).
+ *
+ * After a Sort, answers keep coming: a faculty member answers the form, a student is added to
+ * Students, someone goes on Not coming. Sort again would move everyone, so these seat one person,
+ * or take one off, and nobody else moves. With no Sheets calls:
+ *   - behind() compares who is coming (SMSeat.prepare's answer) with SM Seating: who is coming
+ *     but has no seat, and who is seated but isn't coming. The page and SM Needs you show both.
+ *   - seat() seats people who are coming and have no seat, at a table the tool picks or at the
+ *     table Mr. Gibbs picks. Their rows go at the bottom of SM Seating, so every row already there
+ *     stays exactly as it was, at the same row number.
+ *   - takeOff() takes people off SM Seating (a faculty member with their guests). When a waiter or
+ *     assistant comes off, the student at that table whom Sort's fairness picks takes over.
+ * Main.gs reads the tabs, calls these, writes SM Seating (and Not attending) and checks again.
+ *
+ * This file loads before moves.js (see scripts/build-apps-script.cjs), so it uses SMMoves only
+ * inside its functions.
+ */
+var SMLate = (function () {
+  'use strict';
+
+  var text = SMRead.text, norm = SMRead.norm, plural = SMRead.plural;
+  var LATE = 'Seated late';
+
+  function cell(row, i) { return i === undefined || i < 0 ? '' : text(row[i]); }
+  function cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
+  // "Avery Testwood", "Avery Testwood and Sage Testwood", "A, B and C".
+  function and(list) { return list.length > 1 ? list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1] : list.join(''); }
+  // The first five of a list, then "and 3 more".
+  function firstFive(list) { return list.length > 5 ? list.slice(0, 5).join(', ') + ' and ' + (list.length - 5) + ' more' : and(list); }
+  // True when key a comes before key b: the first place they differ decides.
+  function less(a, b) {
+    for (var i = 0; i < a.length; i++) { if (a[i] < b[i]) return true; if (a[i] > b[i]) return false; }
+    return false;
+  }
+  function sum(list) { var n = 0; list.forEach(function (x) { n += x.people; }); return n; }
+
+  // ---------- Who is behind ----------
+
+  // SM Seating's rows, each with the person it is when they are coming (the way SMSeat.check
+  // finds them: faculty and students by email, a student with no email by name, guests by their
+  // host's email). Returns { L (SMMoves.layout), rows: [{ i (place in values), key, name, kind,
+  // form, role, email, tableText, table, person, host }] }.
+  function read(ctx, values) {
+    var L = SMMoves.layout(values), idx = L.idx, rows = [];
+    var noEmail = ctx.students.filter(function (s) { return !s.email; });
+    for (var i = L.headerRow + 1; i < values.length; i++) {
+      var row = values[i], name = cell(row, idx.Name);
+      if (!name) continue;
+      var kind = norm(cell(row, idx.Kind)), email = norm(cell(row, idx.Email)), tableText = cell(row, idx.Table);
+      var r = { i: i, key: SMMoves.keyOf(row, idx), name: name, kind: kind === 'guest' ? 'Guest' : kind === 'faculty' ? 'Faculty' : 'Student', form: cell(row, idx.Form),
+        role: SMRead.roleOf(cell(row, idx.Role)), email: email, tableText: tableText, table: SMRead.wholeNumber(tableText), person: null, host: null };
+      if (r.kind === 'Guest') r.host = ctx.adultById[email] || null;
+      else if (r.kind === 'Faculty') r.person = ctx.adultById[email] || null;
+      else if (email) r.person = ctx.studentById[email] || null;
+      else r.person = noEmail.filter(function (s) { return SMRead.nameKey(s.name) === SMRead.nameKey(name); })[0] || null;
+      rows.push(r);
+    }
+    return { L: L, rows: rows };
+  }
+
+  // How a group of guests is named: "Guest of Avery Testwood", "Jordan Testwood", or "2 guests of
+  // Avery Testwood".
+  function guestsName(names, hosts) {
+    return names.length === 1 ? names[0] : plural(names.length, 'guest') + ' of ' + and(hosts);
+  }
+  function withGuests(name, n) { return n ? name + ' (with ' + plural(n, 'guest') + ')' : name; }
+  function unique(list) { return list.filter(function (x, i) { return list.indexOf(x) === i; }); }
+
+  // Who is coming but has no seat (waiting), and who is seated but isn't coming (extra). ctx is
+  // SMSeat.prepare(model); values is SM Seating. A faculty member waits with their household and
+  // guests as one item, since they sit together; a seated faculty member whose guest count went
+  // up has their new guests waiting, and one whose count went down has guests extra. Returns
+  // { L, rows, waiting: [items], extra: [items] }. A waiting item is { id, ids (every id that
+  // picks it), kind, name, names, what, people, table (the table it has to go to, or null),
+  // members, guests, unit, student, lock, key }; an extra item { key, kind, name, names, what,
+  // people, table, rows }.
+  function behind(ctx, values) {
+    var s = read(ctx, values), seatedAt = {}, guestRows = {}, used = {}, notComing = [], waiting = [], extra = [];
+    s.rows.forEach(function (r) {
+      if (r.kind === 'Guest') { (guestRows[r.email] = guestRows[r.email] || []).push(r); return; }
+      if (r.person) { if (!seatedAt[r.person.id]) seatedAt[r.person.id] = r; return; }
+      notComing.push(r);
+    });
+    function lockOf(people) {
+      return ctx.locks.filter(function (L) { return people.indexOf(L.person) >= 0; })[0] || null;
+    }
+
+    // Faculty who are coming, a household at a time, with their guests.
+    ctx.units.forEach(function (u) {
+      var missing = u.members.filter(function (m) { return !seatedAt[m.id]; }), lost = [], over = [], table = null;
+      u.members.forEach(function (m) { if (table === null && seatedAt[m.id]) table = seatedAt[m.id].table; });
+      u.members.forEach(function (m) {
+        var mine = (m.email && guestRows[norm(m.email)]) || [];
+        if (m.email) used[norm(m.email)] = true;
+        if (table === null && mine.length) table = mine[0].table;
+        var split = SMSeat.splitGuests(u.guests.filter(function (g) { return g.host === m; }), mine);
+        lost = lost.concat(split.missing);
+        over = over.concat(split.extra);
+      });
+      if (missing.length || lost.length) {
+        var guestNames = lost.map(SMSeat.guestName), hosts = unique(lost.map(function (g) { return g.host.name; }));
+        var it = { kind: missing.length ? 'Faculty' : 'Guest', members: missing, guests: lost, unit: u, key: u.key, people: missing.length + lost.length, table: table,
+          names: missing.map(function (m) { return m.name; }).concat(guestNames), what: missing.length ? 'Faculty' : 'Guest' };
+        it.id = missing.length ? missing[0].id : 'guests:' + lost[0].host.id;
+        it.ids = missing.map(function (m) { return m.id; }).concat(lost.map(function (g) { return 'guests:' + g.host.id; }));
+        it.name = missing.length ? withGuests(and(missing.map(function (m) { return m.name; })), lost.length) : guestsName(guestNames, hosts);
+        it.lock = lockOf(missing);
+        if (it.table === null && it.lock) it.table = it.lock.table;
+        waiting.push(it);
+      }
+      if (over.length) {
+        var host = u.members.filter(function (m) { return norm(m.email) === over[0].email; })[0];
+        extra.push({ key: 'guests:' + over[0].email, kind: 'Guest', rows: over, people: over.length, table: over[0].tableText, what: 'Guest',
+          names: over.map(function (r) { return r.name; }), name: guestsName(over.map(function (r) { return r.name; }), [host ? host.name : over[0].name]) });
+      }
+    });
+    // Students who are coming.
+    ctx.students.forEach(function (st) {
+      if (seatedAt[st.id]) return;
+      var it = { id: st.id, ids: [st.id], kind: 'Student', name: st.name, names: [st.name], what: st.form, members: [], guests: [], student: st, key: st.key, people: 1, table: null };
+      it.lock = lockOf([st]);
+      if (it.lock) it.table = it.lock.table;
+      waiting.push(it);
+    });
+    // Seated, but not coming: each with their guests, when their guests are seated too.
+    notComing.forEach(function (r) {
+      var rows = [r], mine = r.kind === 'Faculty' && r.email && !used[r.email] ? guestRows[r.email] || [] : [];
+      if (mine.length) { used[r.email] = true; rows = rows.concat(mine); }
+      extra.push({ key: r.key, kind: r.kind, rows: rows, people: rows.length, table: r.tableText, what: r.kind === 'Faculty' ? 'Faculty' : r.form || 'Student',
+        names: rows.map(function (x) { return x.name; }), name: withGuests(r.name, mine.length) });
+    });
+    // Guests whose host isn't coming and isn't seated.
+    Object.keys(guestRows).forEach(function (email) {
+      if (used[email]) return;
+      var rows = guestRows[email], host = ctx.allAdultById[email];
+      extra.push({ key: 'guests:' + email, kind: 'Guest', rows: rows, people: rows.length, table: rows[0].tableText, what: 'Guest',
+        names: rows.map(function (x) { return x.name; }), name: guestsName(rows.map(function (x) { return x.name; }), [host ? host.name : email || 'no host']) });
+    });
+    return { L: s.L, rows: s.rows, waiting: waiting, extra: extra };
+  }
+
+  // What the page needs (state.behind): each list's people and items, by name.
+  function forPage(b) {
+    function byName(x, y) { return cmp(x.name.toLowerCase(), y.name.toLowerCase()); }
+    return {
+      waiting: { people: sum(b.waiting), items: b.waiting.map(function (it) { return { id: it.id, name: it.name, names: it.names, what: it.what, people: it.people, table: it.table }; }).sort(byName) },
+      extra: { people: sum(b.extra), items: b.extra.map(function (it) { return { key: it.key, name: it.name, names: it.names, what: it.what, people: it.people, table: it.table }; }).sort(byName) }
+    };
+  }
+
+  // ---------- Seating people who are waiting ----------
+
+  // The room as SM Seating has it now, on SMSeat's Board, so the rules can be scored. Everyone
+  // seated takes a seat, coming or not.
+  function roomNow(ctx, b) {
+    var board = new SMSeat.Board(ctx), seen = {};
+    b.rows.forEach(function (r) {
+      var t = board.t[r.table];
+      if (!t) return;
+      if (r.person && !seen[r.person.id]) { seen[r.person.id] = true; board.person(r.person, r.table, 1); }
+      else t.used++;
+    });
+    // Each household of faculty counts once at its table, for the family rule.
+    ctx.units.forEach(function (u) {
+      var at = null;
+      u.members.forEach(function (m) { if (at === null && board.at[m.id] !== undefined) at = board.at[m.id]; });
+      if (at !== null) { board.t[at].units++; if (u.family) board.t[at].familyUnits++; }
+    });
+    return board;
+  }
+  function add(board, it, num) {
+    var t = board.t[num], before = it.unit && it.unit.members.some(function (m) { return board.at[m.id] !== undefined; });
+    it.members.forEach(function (m) { board.person(m, num, 1); });
+    if (it.student) board.person(it.student, num, 1);
+    t.used += it.guests.length;
+    if (it.unit && !before && it.members.length) { t.units++; if (it.unit.family) t.familyUnits++; }
+  }
+
+  // Why someone has to sit at one table.
+  function fixedWhy(it) {
+    if (it.lock) return it.name + ' is kept at table ' + it.table + ' in Locked seats.';
+    if (it.kind === 'Guest') return 'Guests sit with their host, at table ' + it.table + '.';
+    return it.name + ' sits with their household, at table ' + it.table + '.';
+  }
+  function full(board, num) { var t = board.t[num]; return 'Table ' + num + ' has ' + plural(t.used, 'person', 'people') + ' for ' + plural(t.seats, 'seat') + '.'; }
+
+  // Tables where people of these groups (the Together by value) already sit.
+  function groupTables(ctx, board, groups, list) {
+    var want = {}, at = {};
+    groups.forEach(function (g) { if (text(g)) want[norm(g)] = true; });
+    ctx.students.forEach(function (s) { if (want[norm(s.group)] && board.at[s.id] !== undefined) at[board.at[s.id]] = true; });
+    return list.filter(function (tb) { return at[tb.num]; });
+  }
+
+  // Faculty: the family rule first (as Sort: it gives way when no table keeps it), their group's
+  // tables in the Together sort, then a table with a colleague they asked for (or who shares their
+  // last name), then the fewest faculty, then not their table number from last time (when that
+  // rule is on), then the fewest people, then the room's turn order for this Seed.
+  function bestForFaculty(ctx, board, it, list) {
+    var u = it.unit, own = board.familyFree(u, list);
+    if (own.length) list = own;
+    if (ctx.ev.sort === 'Together') {
+      var g = groupTables(ctx, board, it.members.map(function (m) { return m.group; }), list);
+      if (g.length) list = g;
+    }
+    function friendsAt(num, ids) {
+      return Object.keys(ids).map(function (id) { return ctx.unitById[id]; }).filter(function (v) {
+        return v.members.some(function (m) { return board.at[m.id] === num; });
+      });
+    }
+    var best = null, bestKey = null, sameRule = ctx.isActive.sameFaculty;
+    list.forEach(function (tb) {
+      var t = board.t[tb.num];
+      var k = [-friendsAt(tb.num, u.asked).length, -friendsAt(tb.num, u.wants).length, t.adults,
+        sameRule && it.members.some(function (m) { return m.lastTable === tb.num; }) ? 1 : 0, t.used, tb.rot];
+      if (!bestKey || less(k, bestKey)) { best = tb; bestKey = k; }
+    });
+    var asked = friendsAt(best.num, u.asked), same = friendsAt(best.num, u.wants);
+    var why = asked.length ? 'asked to sit with ' + and(asked.map(function (v) { return v.name; }))
+      : same.length ? 'same last name as ' + and(same.map(function (v) { return v.name; })) : 'the table with the fewest faculty';
+    return { table: best.num, why: LATE + ': ' + why };
+  }
+
+  // A student: their group's tables in the Together sort, then the table where adding them keeps
+  // the rules in force best (the highest-ranked rule decides, as in Sort), then the emptiest table,
+  // then the most free seats, then the room's turn order for this Seed.
+  function bestForStudent(ctx, board, st, list) {
+    if (ctx.ev.sort === 'Together') {
+      var g = groupTables(ctx, board, [st.group], list);
+      if (g.length) list = g;
+    }
+    var best = null, bestKey = null;
+    list.forEach(function (tb) {
+      var t = board.t[tb.num], before = SMSeat.scoreTable(t, ctx.active);
+      board.person(st, tb.num, 1);
+      var after = SMSeat.scoreTable(t, ctx.active);
+      board.person(st, tb.num, -1);
+      var k = after.map(function (x, i) { return x - before[i]; }).concat([t.used, t.used - t.seats, tb.rot]);
+      if (!bestKey || less(k, bestKey)) { best = tb; bestKey = k; }
+    });
+    return { table: best.num, why: LATE + ': the best table for the rules' };
+  }
+
+  // Where one waiting item goes, when the tool picks: { table, why } or { problem }.
+  function toolPick(ctx, board, it) {
+    var need = it.people;
+    if (it.table !== null) {
+      if (!ctx.tableByNum[it.table]) return { problem: fixedWhy(it).replace(/\.$/, '') + ', which isn\'t set for this meal.' };
+      if (board.room(it.table) < need) return { problem: fixedWhy(it) + ' ' + full(board, it.table) };
+      return { table: it.table, why: it.lock ? 'Locked: ' + (it.lock.why || 'in Locked seats') : LATE + ': with their household' };
+    }
+    var list = ctx.tables.filter(function (tb) { return board.room(tb.num) >= need; });
+    if (!list.length) {
+      var free = 0;
+      ctx.tables.forEach(function (tb) { free += Math.max(0, board.room(tb.num)); });
+      return { problem: 'no table set has ' + plural(need, 'free seat') + (need > 1 ? ' together' : '') + '. The ' + plural(ctx.tables.length, 'table') + ' set ' +
+        (ctx.tables.length === 1 ? 'has ' : 'have ') + plural(free, 'free seat') + (ctx.tables.length === 1 ? '.' : ' in all.'), noRoom: true };
+    }
+    return it.kind === 'Student' ? bestForStudent(ctx, board, it.student, list) : bestForFaculty(ctx, board, it, list);
+  }
+  // Where one waiting item goes, when Mr. Gibbs picks the table: there, even past its seats,
+  // unless they have to sit at another table.
+  function handPick(ctx, it, num) {
+    if (!ctx.tableByNum[num]) return { problem: 'table ' + num + ' isn\'t set for this meal.' };
+    if (it.table !== null && it.table !== num) return { problem: fixedWhy(it) + ' Pick table ' + it.table + ' for them instead.' };
+    return { table: num, why: it.lock ? 'Locked: ' + (it.lock.why || 'in Locked seats') : LATE + ': picked by hand' };
+  }
+
+  // The SM Seating rows for one item at a table, under SM Seating's own headers: each faculty
+  // member followed by their guests, as Sort writes them.
+  function rowsFor(L, width, it, num, why) {
+    var idx = L.idx, locked = it.lock ? 'Yes' : '';
+    function row(o) {
+      var r = [];
+      for (var i = 0; i < width; i++) r.push('');
+      [['Table', num], ['Name', o.name], ['Kind', o.kind], ['Form', o.form || ''], ['Role', ''], ['Email', o.email || ''], ['Locked', locked], ['Why', o.why]].forEach(function (c) {
+        if (idx[c[0]] !== undefined && idx[c[0]] >= 0) r[idx[c[0]]] = c[1];
+      });
+      return r;
+    }
+    function guestRow(g) { return row({ name: SMSeat.guestName(g), kind: 'Guest', email: g.host.email, why: 'Guest of ' + g.host.name }); }
+    if (it.student) return [row({ name: it.student.name, kind: 'Student', form: it.student.form, email: it.student.email, why: why })];
+    var out = [], left = it.guests.slice();
+    it.members.forEach(function (m) {
+      out.push(row({ name: m.name, kind: 'Faculty', email: m.email, why: it.members.length > 1 && why.indexOf(LATE) === 0 && !/by hand/.test(why) ? LATE + ': with their household' : why }));
+      left.filter(function (g) { return g.host === m; }).forEach(function (g) { out.push(guestRow(g)); });
+      left = left.filter(function (g) { return g.host !== m; });
+    });
+    left.forEach(function (g) { out.push(guestRow(g)); });
+    return out;
+  }
+
+  // Order for seating several at once: those with a table already theirs, then faculty bringing
+  // family, then other faculty, then students; larger groups first; students form by form (as
+  // Sort deals them); then shuffle order. Same input, same answer.
+  function rank(it) { return it.table !== null ? 0 : it.kind === 'Student' ? 3 : it.unit && it.unit.family ? 1 : 2; }
+  function placeOrder(a, b) {
+    return rank(a) - rank(b) || b.people - a.people || (a.student && b.student ? a.student.formIndex - b.student.formIndex : 0) || a.key - b.key || cmp(a.id, b.id);
+  }
+
+  // Seats people who are coming and have no seat. ids picks them (an item's id, or the id of
+  // anyone in it). o.table is the table Mr. Gibbs picked (Add someone, one item), otherwise the
+  // tool picks. Nobody already in SM Seating changes: the new rows go at the bottom, in table
+  // order. Returns { values, placed: [{ name, people, table, count, seats, over }], notPlaced:
+  // [{ name, problem, noRoom }], already: [ids that have a seat, or aren't coming] }.
+  function seat(ctx, values, ids, o) {
+    o = o || {};
+    var b = behind(ctx, values), byId = {}, picked = [], already = [];
+    b.waiting.forEach(function (it) { it.ids.forEach(function (id) { byId[id] = it; }); });
+    ids.forEach(function (id) {
+      var it = Object.prototype.hasOwnProperty.call(byId, id) ? byId[id] : null;
+      if (!it) { if (already.indexOf(id) < 0) already.push(id); }
+      else if (picked.indexOf(it) < 0) picked.push(it);
+    });
+    var out = { values: values, placed: [], notPlaced: [], already: already };
+    if (!picked.length) return out;
+    var board = roomNow(ctx, b), blocks = [], width = 0;
+    values.forEach(function (r) { width = Math.max(width, r.length); });
+    picked.sort(placeOrder).forEach(function (it) {
+      var spot = o.table !== undefined && o.table !== null ? handPick(ctx, it, o.table) : toolPick(ctx, board, it);
+      if (spot.problem) { out.notPlaced.push({ name: it.name, people: it.people, problem: spot.problem, noRoom: !!spot.noRoom }); return; }
+      add(board, it, spot.table);
+      blocks.push({ table: spot.table, n: blocks.length, rows: rowsFor(b.L, width, it, spot.table, spot.why) });
+      var t = board.t[spot.table];
+      out.placed.push({ name: it.name, people: it.people, table: spot.table, count: t.used, seats: t.seats, over: t.used > t.seats });
+    });
+    if (!blocks.length) return out;
+    blocks.sort(function (x, y) { return x.table - y.table || x.n - y.n; });
+    var copy = values.map(function (r) { return r.slice(); });
+    blocks.forEach(function (bl) { bl.rows.forEach(function (r) { copy.push(r); }); });
+    out.values = copy;
+    return out;
+  }
+
+  // What seat() did, in plain words. ctx names the people an id stood for.
+  function seatMessage(ctx, r) {
+    var parts = [];
+    if (r.placed.length) {
+      parts.push('Seated ' + firstFive(r.placed.map(function (p) { return p.name + ' at table ' + p.table; })) + '.');
+      r.placed.forEach(function (p) { if (p.over) parts.push('Table ' + p.table + ' now has ' + plural(p.count, 'person', 'people') + ' for ' + plural(p.seats, 'seat') + '.'); });
+    }
+    r.notPlaced.forEach(function (p) { parts.push('No seat for ' + p.name + ': ' + p.problem); });
+    if (r.notPlaced.some(function (p) { return p.noRoom; })) parts.push('Set another table in Set up, or pick a table by hand: click a table, then Add someone (it can go past its seats).');
+    if (r.already.length && !r.placed.length) {
+      var seated = r.already.map(function (id) { return ctx.studentById[id] || ctx.adultById[id]; }).filter(Boolean).map(function (p) { return p.name; });
+      var other = r.already.length - seated.length;
+      if (seated.length) parts.push(firstFive(seated) + (seated.length === 1 ? ' already has a seat.' : ' already have seats.'));
+      if (other) parts.push(other === 1 ? 'The person picked has a seat already, or isn\'t coming. Reload the page.' : other + ' of the people picked have seats already, or aren\'t coming. Reload the page.');
+    }
+    if (!r.placed.length) parts.push('Nothing changed.');
+    return parts.join(' ');
+  }
+
+  // ---------- Taking people off ----------
+
+  // Takes people off SM Seating, each with their guests. keys are SM Seating keys (SMMoves.keyOf),
+  // or an extra item's key ("guests:<email>" for guests past their host's count, or whose host
+  // isn't coming). Without o.notComing only people who aren't coming come off. With it (Not coming
+  // in a table's panel) anyone does, and those still coming are listed in addTo, for Main.gs to
+  // add to Not coming for this meal. A waiter or assistant who comes off is replaced by the
+  // student at the same table who has no role and is next by Sort's fairness rule; nobody else
+  // changes. Returns { values, removed: [{ name, table, people }], addTo: [people], roles:
+  // [{ table, role, name }], noRole: [{ table, role }], noFaculty: [tables], coming: [names],
+  // gone: [names or keys not in SM Seating] }.
+  function takeOff(ctx, values, keys, o) {
+    o = o || {};
+    var b = behind(ctx, values), idx = b.L.idx, drop = {}, done = {};
+    var out = { values: values, removed: [], addTo: [], roles: [], noRole: [], noFaculty: [], coming: [], gone: [] };
+    function take(name, rows) {
+      rows.forEach(function (r) { drop[r.i] = true; });
+      out.removed.push({ name: name, table: rows[0].tableText, people: rows.length });
+    }
+    keys.forEach(function (key) {
+      if (done[key]) return;
+      done[key] = true;
+      var ex = b.extra.filter(function (it) { return it.key === key; })[0];
+      if (ex) { take(ex.name, ex.rows); return; }
+      var mine = key ? b.rows.filter(function (r) { return r.key === key && r.kind !== 'Guest'; }) : [];
+      if (!mine.length) {
+        var p = ctx.allStudentById[key] || ctx.allAdultById[key];
+        out.gone.push(p ? p.name : '');
+        return;
+      }
+      var r = mine[0];
+      if (!o.notComing) { out.coming.push(r.name); return; }
+      var guests = r.kind === 'Faculty' && r.email ? b.rows.filter(function (x) { return x.kind === 'Guest' && x.email === r.email; }) : [];
+      take(withGuests(r.name, guests.length), mine.concat(guests));
+      if (r.person) out.addTo.push(r.person);
+    });
+    if (!out.removed.length) return out;
+
+    var copy = values.map(function (row) { return row.slice(); }), left = b.rows.filter(function (r) { return !drop[r.i]; });
+    // Who waits instead, at each table that lost a waiter or assistant.
+    b.rows.forEach(function (r) {
+      if (!drop[r.i] || r.kind !== 'Student' || !r.role || !r.person) return;
+      var here = left.filter(function (x) { return x.tableText === r.tableText && x.kind === 'Student' && x.person && !x.role; });
+      var next = SMSeat.nextInRole(ctx, here.map(function (x) { return x.person; }), r.role);
+      if (!next) { out.noRole.push({ table: r.tableText, role: r.role }); return; }
+      var at = here.filter(function (x) { return x.person === next; })[0];
+      at.role = r.role;
+      copy[at.i][idx.Role] = r.role;
+      out.roles.push({ table: r.tableText, role: r.role, name: next.name });
+    });
+    // Tables left with no faculty: the check says so; nobody is moved to fix it.
+    var had = {}, has = {};
+    b.rows.forEach(function (r) { if (r.kind === 'Faculty') { if (drop[r.i]) had[r.tableText] = true; else has[r.tableText] = true; } });
+    out.noFaculty = Object.keys(had).filter(function (t) { return !has[t]; });
+    out.values = copy.filter(function (row, i) { return !drop[i]; });
+    return out;
+  }
+
+  // What takeOff() did, in plain words. mealName is the meal in progress.
+  function takeOffMessage(r, mealName) {
+    var parts = [];
+    if (r.removed.length) {
+      parts.push('Took ' + firstFive(r.removed.map(function (x) { return x.name + ' off table ' + x.table; })) + '.');
+      if (r.addTo.length) parts.push((r.removed.length === 1 && r.addTo.length === 1 ? 'They\'re' : plural(r.addTo.length, 'person is', 'people are')) + ' on Not coming for ' + mealName + ' now.');
+      r.roles.forEach(function (x) { parts.push(x.name + ' is now table ' + x.table + '\'s ' + x.role.toLowerCase() + '.'); });
+      r.noRole.forEach(function (x) { parts.push('Table ' + x.table + ' has no ' + x.role.toLowerCase() + ' now: nobody left there is in a form that ' + (x.role === 'Waiter' ? 'waits' : 'assists') + '.'); });
+      r.noFaculty.forEach(function (t) { parts.push('Table ' + t + ' has no faculty now.'); });
+    }
+    if (r.coming.length) parts.push(and(r.coming) + (r.coming.length === 1 ? ' is' : ' are') + ' coming, so they stay.');
+    if (r.gone.length) {
+      var named = r.gone.filter(Boolean);
+      parts.push(named.length ? and(named) + (named.length === 1 ? ' isn\'t seated any more.' : ' aren\'t seated any more.') : 'That person isn\'t seated any more.');
+    }
+    if (!r.removed.length) parts.push('Nothing changed.');
+    return parts.join(' ');
+  }
+
+  return { LATE: LATE, behind: behind, forPage: forPage, seat: seat, seatMessage: seatMessage, takeOff: takeOff, takeOffMessage: takeOffMessage };
+}());
+
 // Generated from core/lists.js by npm run bundle. Edit core/lists.js, then rebuild.
 /*
  * Seated Meals: the lists file.
@@ -3896,7 +4392,9 @@ var SMMoves = (function () {
   }
   function isGuest(row, idx) { return norm(cell(row, idx.Kind)) === 'guest'; }
 
-  // Everyone in SM Seating, for the page: { key, name, kind, form, role, table, locked, moved, why }.
+  // Everyone in SM Seating, for the page: { key, name, kind, form, role, table, locked, moved, why },
+  // and for a guest, host: their host's key (so the page can say a faculty member's guests come
+  // off with them).
   function people(values) {
     if (!values || !values.length) return [];
     var L = layout(values), idx = L.idx, out = [];
@@ -3904,8 +4402,10 @@ var SMMoves = (function () {
       var name = cell(row, idx.Name);
       if (!name) return;
       var why = cell(row, idx.Why);
-      out.push({ key: keyOf(row, idx), name: name, kind: cell(row, idx.Kind) || 'Student', form: cell(row, idx.Form), role: SMRead.roleOf(cell(row, idx.Role)),
-        table: cell(row, idx.Table), locked: /^y/i.test(cell(row, idx.Locked)), moved: why.indexOf(MOVED) === 0, why: why });
+      var p = { key: keyOf(row, idx), name: name, kind: cell(row, idx.Kind) || 'Student', form: cell(row, idx.Form), role: SMRead.roleOf(cell(row, idx.Role)),
+        table: cell(row, idx.Table), locked: /^y/i.test(cell(row, idx.Locked)), moved: why.indexOf(MOVED) === 0, why: why };
+      if (isGuest(row, idx)) p.host = cell(row, idx.Email).toLowerCase();
+      out.push(p);
     });
     return out;
   }
@@ -4007,7 +4507,7 @@ var SMMoves = (function () {
   // Locked seats rows for this meal. A "Same tables as" meal's own locks (in memory) don't count.
   function keptCount(locks) { return locks.filter(function (L) { return !L.sameTables; }).length; }
 
-  return { MOVED: MOVED, KEPT: KEPT, layout: layout, people: people, move: move, keep: keep, letGo: letGo, handCounts: handCounts, keptCount: keptCount };
+  return { MOVED: MOVED, KEPT: KEPT, layout: layout, keyOf: keyOf, rowsOf: rowsOf, people: people, move: move, keep: keep, letGo: letGo, handCounts: handCounts, keptCount: keptCount };
 }());
 
 /*
@@ -4338,10 +4838,15 @@ function smEnoughSeats_() {
 // ---------- Check again ----------
 
 function smCheckAgain_() {
+  return SMOutput.checkMessage(smCheckResult_());
+}
+// Checks SM Seating as it is now and rewrites SM Check, SM Needs you and the shared tabs. Returns
+// SMSeat.checkAgain's answer, so a message can say how the checks came out.
+function smCheckResult_() {
   var model = smModel_(), seating = SMRead.readSeating(smTab_('SM Seating'));
   var result = SMSeat.checkAgain(model, seating), out = SMOutput.allTabs(model, result, false);
   SMOutput.TAB_ORDER.forEach(function (name) { if (out[name]) writeTab_(name, out[name]); });
-  return SMOutput.checkMessage(result);
+  return result;
 }
 
 // ---------- The dashboard: its own link, and inside the spreadsheet ----------
@@ -4604,8 +5109,12 @@ SM_ACTIONS.seatAnyway = { write: true, run: function (input) {
 
 // Writes a changed SM Seating and checks it, the same as Check again.
 function smTask2Seating_(values) {
+  return SMOutput.checkMessage(smSeatingChecked_(values));
+}
+// The same, returning the check (SMSeat.checkAgain's answer) instead of its message.
+function smSeatingChecked_(values) {
   writeTab_('SM Seating', { rows: values, bold: [SMMoves.layout(values).headerRow + 1], freeze: SMMoves.layout(values).headerRow + 1 });
-  return smCheckAgain_();
+  return smCheckResult_();
 }
 
 // Moves a person to another table. input: { key, to, why (Undo only: their Why before) }.
@@ -4809,6 +5318,76 @@ function smApiPrintList_() {
   return { print: { title: ev.name, date: ev.date, tables: SMLists.printBlocks(now.out['SM By table']) } };
 }
 // ======== End of Task 3 ========
+
+// ======== Dec 11: seat one person, or take one off ========
+// Answers keep coming after a Sort: a late faculty answer, a new student, someone who can't come
+// after all. Sort again would move everyone, so these seat the people who are coming and have no
+// seat, or take off the people who are seated and aren't coming, and nobody else moves
+// (core/late.js). Both rewrite SM Seating and check again, like a hand move, so Share says the
+// lists are out of date.
+
+// Who is behind (state.behind): the people coming with no seat, and the people seated who aren't
+// coming. Made from SM Seating and who's coming, which the other parts read already, so it reads
+// nothing more.
+SM_STATE_PARTS.push(function (tabs, state) {
+  var seating = tabs['SM Seating'];
+  if (!seating) return;
+  var ctx;
+  try { ctx = smComing_(); } catch (e) { return; }
+  state.behind = SMLate.forPage(SMLate.behind(ctx, seating));
+});
+
+// What the page sent as a list of ids or keys: text only, at most SM_LATE_MOST of them.
+var SM_LATE_MOST = 500;
+function smLateList_(v) {
+  if (!Array.isArray(v) || !v.length || v.length > SM_LATE_MOST || v.some(function (x) { return typeof x !== 'string'; })) return null;
+  return v;
+}
+
+// Seats people who are coming and have no seat. input: { ids (each person's id, as state.behind
+// has it), table (optional: the table picked by hand, in Add someone) }. Without a table the tool
+// picks one for each. The new rows go at the bottom of SM Seating, so no row already there changes.
+// When no table has room, it says so and writes nothing.
+SM_ACTIONS.seatWaiting = { write: true, run: function (input) {
+  var ids = smLateList_(input.ids);
+  if (!ids) return { problems: ['Pick at least one person to seat.'] };
+  var num = null;
+  if (input.table !== undefined && input.table !== null && input.table !== '') {
+    num = SMRead.wholeNumber(input.table);
+    if (isNaN(num)) return { problems: ['Pick a table to seat them at.'] };
+  }
+  var stop = smTask2Save_(input);
+  if (stop) return stop;
+  var seating = smTab_('SM Seating');
+  if (!seating) return { stopped: 'Nobody is seated yet. Sort first; everyone coming is seated then.' };
+  var ctx = smComing_(), r = SMLate.seat(ctx, seating, ids, { table: num }), message = SMLate.seatMessage(ctx, r);
+  if (!r.placed.length) return r.notPlaced.length ? { stopped: message } : { message: message };
+  var chk = smSeatingChecked_(r.values);
+  return { message: message + ' ' + SMOutput.checkWords(chk.check), seated: r.placed.length };
+} };
+
+// Takes people off SM Seating, each with their guests. input: { keys (as state.behind and
+// state.seat have them), notComing }. Without notComing only people who aren't coming come off
+// (Take them off). With it (Not coming, in a table's panel) the person comes off and goes on Not
+// coming for this meal too. A waiter or assistant who comes off is replaced at their table.
+SM_ACTIONS.takeOff = { write: true, run: function (input) {
+  var keys = smLateList_(input.keys);
+  if (!keys) return { problems: ['Pick at least one person to take off.'] };
+  var stop = smTask2Save_(input);
+  if (stop) return stop;
+  var seating = smTab_('SM Seating');
+  if (!seating) return { message: 'Nobody is seated yet, so there is nobody to take off. Nothing changed.' };
+  var model = smModel_(), ctx = smComing_(), r = SMLate.takeOff(ctx, seating, keys, { notComing: input.notComing === true });
+  var message = SMLate.takeOffMessage(r, model.event.name);
+  if (!r.removed.length) return { message: message };
+  if (r.addTo.length) {
+    var items = r.addTo.map(function (p) { return SMAttendance.notComingItem(p, 'Taken off on Seating', model.event.name); });
+    addPeopleRows_('Not attending', SMAttendance.rowsFor('Not attending', smTab_('Not attending'), items));
+  }
+  var chk = smSeatingChecked_(r.values);
+  return { message: message + ' ' + SMOutput.checkWords(chk.check), removed: r.removed.length };
+} };
+// ======== End of Dec 11 ========
 
 // ---------- History ----------
 
